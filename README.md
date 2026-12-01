@@ -1,10 +1,10 @@
-# Splunk Health Derek+
+# Splunk IQ
 
 HTML dashboard app for an executive traffic-light view of Splunk ingestion, host heartbeat, HEC tokens, SC4S syslog, and Edge / Ingest Processors. Built for **Splunk Cloud Platform** (Victoria and Classic) and Splunk Enterprise.
 
 Baselines are **statistical**, not static GB thresholds. Daily license volume is compared to a 7-day moving average. Per-host volume uses `streamstats` mean and standard deviation. The scheduled ingestion alert uses Splunk’s built-in `predict` command so weekend and after-hours cycles are expected rather than treated as incidents.
 
-The installable package folder name (app id) is `splunk_exec_health`. The visible name is **Splunk Health Derek+**.
+The installable package folder name (app id) is `splunk_exec_health`. The visible name is **Splunk IQ**.
 
 Inside the app, **Help → README** is the operator guide and **Help → About** is version, license, and Cloud compatibility. Each panel title has a **?** that explains what that panel shows.
 
@@ -69,7 +69,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 2. **Apps → Manage apps → Install app from file**.
 3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.97.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
-5. Open **Splunk Health Derek+** from the app menu.
+5. Open **Splunk IQ** from the app menu.
 
 If AppInspect returns manual checks, install via Splunk Support / ACS instead, or rebuild from this repo (the Cloud package already excludes the dashboard generator).
 
@@ -85,7 +85,7 @@ On Cloud, override `exec_health_idx` and `exec_health_sc4s_idx` if `index=*` is 
 
 1. Copy this directory to `$SPLUNK_HOME/etc/apps/splunk_exec_health` (or install the `.spl`).
 2. Restart Splunk, or reload the app from **Manage apps**.
-3. Open **Splunk Health Derek+** from the app menu.
+3. Open **Splunk IQ** from the app menu.
 
 ## Enable alerts
 

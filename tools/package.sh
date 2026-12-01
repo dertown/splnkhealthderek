@@ -140,7 +140,7 @@ for name in keep_names:
     at += 1
     lines.insert(at, "!dist/" + name)
 gitignore.write_text("\n".join(lines) + "\n", encoding="utf-8")
-rows = ["| [latest.spl](latest.spl) | Current Splunk Health Derek+ Cloud package |"]
+rows = ["| [latest.spl](latest.spl) | Current Splunk IQ Cloud package |"]
 rows += [f"| [{name}]({name}) | Version {name[len(app_id)+1:-4]} |" for name in keep_names]
 (dist / "README.md").write_text(
     "# Dist\\n\\n"

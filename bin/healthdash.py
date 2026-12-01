@@ -1,4 +1,4 @@
-"""REST handler for the Splunk Health Derek+ HTML pages.
+"""REST handler for the Splunk IQ HTML pages.
 
 The browser asks for a search by name. The handler runs only the named searches in
 default/health_queries.json, as the signed-in user, and never SPL sent from the

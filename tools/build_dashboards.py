@@ -1481,7 +1481,7 @@ def executive_overview() -> dict:
     areas_table.pop("eventHandlers", None)
 
     return {
-        "title": "Splunk Health Derek+",
+        "title": "Splunk IQ",
         "description": "High-level state of the system, rolled up from every other dashboard in this app.",
         "inputs": {},
         "dataSources": {
@@ -1505,7 +1505,7 @@ def executive_overview() -> dict:
         },
         "visualizations": {
             "viz_header": md(
-                "# Splunk Health Derek+\n"
+                "# Splunk IQ\n"
                 "**Overall health** is the worst status across the areas below. Click an area to open its dashboard. "
                 "GREEN = within baseline · YELLOW = watch · RED = action required · N/A = no data for that area."
             ),
@@ -3132,7 +3132,7 @@ def ai_provider_setup() -> dict:
 
 APP_VERSION = "1.7.97"
 APP_ID = "splunk_exec_health"
-APP_LABEL = "Splunk Health Derek+"
+APP_LABEL = "Splunk IQ"
 
 
 def about() -> dict:

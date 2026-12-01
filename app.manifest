@@ -1,7 +1,7 @@
 {
   "schemaVersion": "2.0.0",
   "info": {
-    "title": "Splunk Health Derek+",
+    "title": "Splunk IQ",
     "id": {
       "group": null,
       "name": "splunk_exec_health",

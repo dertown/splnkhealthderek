@@ -1,4 +1,4 @@
-/* Shared helpers for the Splunk Health Derek+ HTML pages. */
+/* Shared helpers for the Splunk IQ HTML pages. */
 var Health = (function () {
   var PILL_GOOD = ['GREEN', 'OK', 'ok', 'Healthy', 'approved', 'replied', 'PASS', 'LOCAL', 'READY', 'PROVIDER', 'Approve', 'SET', 'no', 'Turned off on purpose', 'ON PATTERN', 'In use', 'Required'];
   var PILL_BAD = ['RED', 'ALERT', 'HOST DOWN', 'DATA SILENT', 'HEARTBEAT ONLY', 'HIGH', 'CLOCK AHEAD', 'FAILED', 'failed', 'FAIL', 'MISCONFIG', 'STALLED', 'MISSING', 'Gone quiet', 'No events in 30 days', 'Wrong sourcetype', 'QUIET', 'BELOW', 'Unused'];
@@ -396,10 +396,10 @@ var Health = (function () {
     var nav = document.createElement('div');
     nav.className = 'sidenav';
     nav.setAttribute('role', 'navigation');
-    nav.setAttribute('aria-label', 'Splunk Health Derek+');
+    nav.setAttribute('aria-label', 'Splunk IQ');
     var brand = document.createElement('div');
     brand.className = 'nav-brand';
-    brand.textContent = 'Splunk Health Derek+';
+    brand.textContent = 'Splunk IQ';
     nav.appendChild(brand);
     items.forEach(function (item) {
       if (item.group) {
