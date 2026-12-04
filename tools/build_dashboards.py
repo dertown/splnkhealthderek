@@ -773,32 +773,82 @@ Q_TOPO_ENRICH = r"""
     match(sourcetype, "(?i)^linux_|^osnix|^unix:|^auditd|^journald|^selinux|^secure$|^messages$|^df$|^cpu$|^iostat|^vmstat|^interfaces|^lastlog|^openPorts|^hardware|^netstat|^yum"), "Linux",
     match(source, "(?i)^/var/|^/opt/|^/etc/|^/usr/|^/home/"), "Linux",
     1=1, null())
+| eval host_key=if(match(host, "^[0-9.]+$"), host, lower(replace(host, "\..*$", "")))
 | append [
     search index=_internal sourcetype=splunkd source=*metrics.log (group=tcpin_connections OR group=udpin_connections)
-    | eval host=coalesce(sourceHost, hostname)
+    | fillnull value="" hostname sourceHost sourceIp
     | eval fwd=lower(trim(coalesce(fwdType, "")))
     | eval conn=lower(trim(coalesce(connectionType, "")))
     | eval forwarder_class=if(group="tcpin_connections", case(
         match(fwd, "^(uf|lwf)$"), "UF",
         match(fwd, "^(full|hf|hwf)$"), "HF",
         1=1, null()), null())
+    | eval conn_os=case(match(lower(coalesce(os, "")), "linux"), "Linux", match(lower(coalesce(os, "")), "windows"), "Windows", 1=1, null())
     | eval metrics_net=case(
         group="tcpin_connections" AND isnull(forwarder_class) AND match(conn, "raw") AND isnum(coalesce(destPort, dest_port)), "TCP:".coalesce(destPort, dest_port),
         group="udpin_connections" AND match("UDP:".coalesce(destPort, dest_port, port), "^UDP:[0-9]+$"), "UDP:".coalesce(destPort, dest_port, port),
         1=1, null())
-    | where isnotnull(host) AND (isnotnull(forwarder_class) OR isnotnull(metrics_net))
-    | stats latest(forwarder_class) as forwarder_class, latest(metrics_net) as metrics_net by host
+    | where isnotnull(forwarder_class) OR isnotnull(metrics_net)
+    | stats latest(forwarder_class) as forwarder_class, latest(conn_os) as conn_os, latest(metrics_net) as metrics_net by hostname, sourceHost, sourceIp
+    | eval host_key=mvappend(hostname, sourceHost, sourceIp)
+    | mvexpand host_key
+    | where host_key!=""
+    | eval host_key=if(match(host_key, "^[0-9.]+$"), host_key, lower(replace(host_key, "\..*$", "")))
+    | stats latest(forwarder_class) as forwarder_class, latest(conn_os) as conn_os, latest(metrics_net) as metrics_net by host_key
 ]
-| eventstats latest(forwarder_class) as forwarder_class, latest(metrics_net) as metrics_net by host
+| append [
+    | tstats count where (index=_internal OR index=_audit) by host source
+    | eval host_key=if(match(host, "^[0-9.]+$"), host, lower(replace(host, "\..*$", "")))
+    | eval is_full=if(match(source, "(?i)(web_access|web_service|splunkd_ui_access|mongod|scheduler|license_usage)\.log"), 1, 0)
+    | stats max(is_full) as full_instance by host_key
+    | eval agent_seen=1
+]
+| append [
+    search (index=_dsclient OR index=_dsappevent) earliest=-30d
+    | eval ds_client='data.clientId'
+    | where isnotnull(ds_client)
+    | eval ds_cx='data.connectionId'
+    | rex field=ds_cx "^connection_(?<cx_ip1>[^_]+)_\d+_(?<cx_ip2>[^_]+)_(?<cx_dns>[^_]+)_(?<cx_os>linux|windows|darwin|freebsd|solaris|aix|hpux)"
+    | eval ds_ids=mvappend('data.hostname', 'data.instanceName', 'data.dns', 'data.ip', cx_dns, cx_ip1, cx_ip2)
+    | eval ds_win=if(match('data.uname', "(?i)^win") OR match('data.serverClassName', "(?i)windows") OR match('data.appName', "(?i)windows") OR cx_os="windows", 1, 0)
+    | eval ds_lin=if(match('data.uname', "(?i)^linux") OR match('data.serverClassName', "(?i)linux") OR match('data.appName', "(?i)nix|linux|unix") OR cx_os="linux", 1, 0)
+    | stats values(ds_ids) as ds_ids max(ds_win) as ds_win max(ds_lin) as ds_lin by ds_client
+    | mvexpand ds_ids
+    | where isnotnull(ds_ids) AND ds_ids!=""
+    | eval host_key=if(match(ds_ids, "^[0-9.]+$"), ds_ids, lower(replace(ds_ids, "\..*$", "")))
+    | stats max(ds_win) as ds_win max(ds_lin) as ds_lin by host_key
+    | eval ds_managed=1
+]
+| append [
+    search index=_dsphonehome earliest=-4h
+    | eval ds_client='data.clientId'
+    | where isnotnull(ds_client)
+    | eval ds_cx='data.connectionId'
+    | rex field=ds_cx "^connection_(?<cx_ip1>[^_]+)_\d+_(?<cx_ip2>[^_]+)_(?<cx_dns>[^_]+)_(?<cx_os>linux|windows|darwin|freebsd|solaris|aix|hpux)"
+    | eval ds_ids=mvappend(cx_dns, cx_ip1, cx_ip2)
+    | eval ds_win=if(cx_os="windows", 1, 0), ds_lin=if(cx_os="linux", 1, 0)
+    | stats values(ds_ids) as ds_ids max(ds_win) as ds_win max(ds_lin) as ds_lin by ds_client
+    | mvexpand ds_ids
+    | where isnotnull(ds_ids) AND ds_ids!=""
+    | eval host_key=if(match(ds_ids, "^[0-9.]+$"), ds_ids, lower(replace(ds_ids, "\..*$", "")))
+    | stats max(ds_win) as ds_win max(ds_lin) as ds_lin by host_key
+    | eval ds_managed=1
+]
+| eventstats latest(forwarder_class) as forwarder_class, latest(conn_os) as conn_os, latest(metrics_net) as metrics_net, max(agent_seen) as agent_seen, max(full_instance) as full_instance, max(ds_managed) as ds_managed, max(ds_win) as ds_win, max(ds_lin) as ds_lin by host_key
+| eval agent_seen=coalesce(agent_seen, 0), full_instance=coalesce(full_instance, 0), ds_managed=coalesce(ds_managed, 0)
+| eval forwarder_class=coalesce(forwarder_class, if(ds_managed=1, "UF", null()))
 | eventstats values(os_class) as os_classes by host
 | where isnotnull(events)
 | eval host_os=case(
+    isnotnull(conn_os), conn_os,
+    ds_win=1, "Windows",
+    ds_lin=1, "Linux",
     isnotnull(mvfind(os_classes, "Windows")), "Windows",
     isnotnull(mvfind(os_classes, "Linux")), "Linux",
     1=1, os_class)
 | eval net_label=coalesce(net_label, metrics_net)
 | eval ingest_path=case(
-    match(sourcetype, "(?i)httpevent|^aws:|^azure:|^gcp:|^google:|kube:container"), "HEC / API / cloud",
+    match(sourcetype, "(?i)httpevent|^aws:|^azure:|^gcp:|^google:|kube:container") OR match(source, "^http:"), "HEC / API / cloud",
     match(sourcetype, "(?i)edge.?processor|ingest.?processor"), "Edge / Ingest Processor",
     match(sourcetype, "(?i)sc4s"), "SC4S",
     forwarder_class="HF", "HF",
@@ -852,14 +902,17 @@ Q_TOPO_CLASSIFY = r"""
     host_os="Windows" OR os_class="Windows", "Windows",
     host_os="Linux" OR os_class="Linux", "Linux",
     1=1, "Other")
+| eval file_src=if(match(source, "^(/|[A-Za-z]:\\\\|(Xml)?WinEventLog|Perfmon|WinHostMon|WinRegistry|MonitorNoHandle|journald:|(ps|df|top|vmstat|iostat|lsof|netstat|who|last|lastlog|cpu|protocol|interfaces|openPorts|package|time|hardware|uptime)$)"), 1, 0)
 | eval ingest_method=case(
     match(sourcetype, "(?i)netflow|ipfix"), "NetFlow / IPFIX",
     match(sourcetype, "(?i)sc4s") OR ingest_path="SC4S", "SC4S",
-    match(sourcetype, "(?i)syslog") OR match(coalesce(net_label, ""), "^UDP:"), "Syslog",
+    match(coalesce(net_label, ""), "^UDP:") OR (match(sourcetype, "(?i)syslog") AND file_src=0 AND isnull(forwarder_class) AND agent_seen=0), "Syslog",
     ingest_path="Edge / Ingest Processor", "Edge Processor",
     match(sourcetype, "(?i)httpevent") OR ingest_path="HEC / API / cloud", "HEC",
     forwarder_class="HF" OR ingest_path="HF", "HF",
     forwarder_class="UF" OR ingest_path="Windows UF" OR ingest_path="Linux UF", "UF",
+    file_src=1 AND full_instance=1, "Local input",
+    file_src=1, "UF (inferred)",
     match(coalesce(net_label, ""), "^TCP:"), "Other TCP",
     1=1, "Other")
 | eval endpoint=case(
@@ -3108,7 +3161,7 @@ def ai_provider_setup() -> dict:
     }
 
 
-APP_VERSION = "1.7.98"
+APP_VERSION = "1.7.99"
 APP_ID = "splunk_exec_health"
 APP_LABEL = "Splunk IQ"
 

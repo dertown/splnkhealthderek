@@ -40,6 +40,7 @@ The app does not use cluster-manager REST, SHC captain REST, modular inputs, `in
 | Internal heartbeat | `_internal` | `tstats latest(_time)` |
 | GB/day | `_internal` `license_usage.log` `type=Usage` | event search (already aggregated) |
 | Instance feature health | `_internal` `health.log` `component=PeriodicHealthReporter` (`feature`, `color`) | event search |
+| Ingestion path | `_internal` `metrics.log` `tcpin_connections` / `udpin_connections`; `_internal` and `_audit` hosts; `_dsclient` (`data.hostname`, `data.instanceName`, `data.ip`, `data.dns`, `data.uname`), `_dsappevent` (`data.appName`, `data.serverClassName`), `_dsphonehome` (`data.connectionId`); every `_ds*` event also gives the client name and IP through `data.connectionId` | event search (`_dsclient` and `_dsappevent` over 30 days, `_dsphonehome` over 4 hours) |
 | Search head load | `_introspection` `sourcetype=splunk_resource_usage` | event search |
 | HEC throughput | `_introspection` `sourcetype=http_event_collector_metrics` `data.series=http_event_collector_token` | event search |
 | HEC request failures | `_internal` `component=HttpInputDataHandler` (`token name=`) | event search |
@@ -47,15 +48,32 @@ The app does not use cluster-manager REST, SHC captain REST, modular inputs, `in
 | SC4S / syslog | macros `exec_health_idx` / `exec_health_sc4s_idx` | `tstats` + optional event search |
 | Knowledge objects | REST `data/ui/views`, `apps/local`, `admin/macros`, `data/lookup-table-files`; last used from `_internal` UI access and `sourcetype=scheduler` | `rest` + event search |
 
-The viewing role needs search access to `_internal` and `_introspection` (HEC per-token metrics live in `_introspection`). Add `_metrics` if you use Edge Processor. On Splunk Cloud, `sc_admin` has this by default; grant those indexes to other roles that should open the app.
+The viewing role needs search access to `_internal`, `_audit`, and `_introspection` (HEC per-token metrics live in `_introspection`). The ingestion-path map also reads `_dsphonehome`, `_dsclient`, and `_dsappevent`, which exist on Splunk Enterprise 9.2+ deployment servers; if they are absent, the map still works and simply has no deployment-client evidence. Add `_metrics` if you use Edge Processor. On Splunk Cloud, `sc_admin` has this by default; grant those indexes to other roles that should open the app.
+
+### How the ingestion path is chosen
+
+Each host and sourcetype takes the first rung that has evidence. Empty `_ds*` indexes, or no access to `_internal`, simply skip a rung; nothing errors.
+
+| Order | Ingestion path | Evidence |
+| --- | --- | --- |
+| 1 | NetFlow / IPFIX, SC4S, Edge Processor | Sourcetype |
+| 2 | Syslog | Source is a UDP listener, or a syslog sourcetype that is not a file and has no forwarder evidence |
+| 3 | HEC | `httpevent` or cloud sourcetype, or source starting `http:` |
+| 4 | HF, UF (confirmed) | `metrics.log` `tcpin_connections` handshake (`fwdType`), matched on `hostname`, `sourceHost`, or `sourceIp` |
+| 5 | UF (confirmed) | Deployment server client: `_dsclient`, `_dsappevent`, or `_dsphonehome` |
+| 6 | Local input | File or agent source on a host whose `_internal` shows Splunk-Enterprise-only logs (web, KV store, scheduler, license) |
+| 7 | UF (inferred) | File or agent source (`/var/...`, `WinEventLog`, `Perfmon`, `journald`, `*nix` scripts) with no handshake and no deployment-server record |
+| 8 | Other TCP, Other | Anything left |
+
+Confirmed paths come from a forwarder or deployment server naming the host. Inferred paths are a best guess from what the data looks like, and are labelled that way on the map. A syslog-named sourcetype on a file is never counted as network syslog.
 
 ## Dist / download
 
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.98.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.98.spl)** — 1.7.98
-- **[splunk_exec_health-1.7.97.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.97.spl)** — previous
+- **[splunk_exec_health-1.7.99.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.99.spl)** — 1.7.99
+- **[splunk_exec_health-1.7.98.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.98.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -67,7 +85,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.98.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.99.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -252,5 +270,5 @@ bash tools/package.sh
 `tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` as the only Python, and no `local/`. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.98.spl --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.99.spl --included-tags private_app
 ```

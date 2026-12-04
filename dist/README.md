@@ -5,7 +5,7 @@ Download the packaged app from this folder. `latest.spl` is always the current b
 | File | What it is |
 | --- | --- |
 | [latest.spl](latest.spl) | Current Splunk IQ Cloud package |
-| [splunk_exec_health-1.7.97.spl](splunk_exec_health-1.7.97.spl) | Version 1.7.97 |
 | [splunk_exec_health-1.7.98.spl](splunk_exec_health-1.7.98.spl) | Version 1.7.98 |
+| [splunk_exec_health-1.7.99.spl](splunk_exec_health-1.7.99.spl) | Version 1.7.99 |
 
 Install: **Apps → Manage apps → Install app from file**, then upload the `.spl`.
