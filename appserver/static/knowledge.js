@@ -1,5 +1,6 @@
 /* Knowledge objects page: dashboards, apps, macros, lookup files. */
 (function () {
+  var esc = Health.esc;
   Health.link('home', 'executive_overview');
   Health.link('setup', 'ai_provider_setup');
 
@@ -154,7 +155,8 @@
       Health.query('ko_dashboards', params),
       Health.query('ko_apps', params),
       Health.query('ko_macros', params),
-      Health.query('ko_lookups', params)
+      Health.query('ko_lookups', params),
+      Health.koLoadRules()
     ]).then(function (res) {
       cache.dash = res[0]; cache.apps = res[1]; cache.macros = res[2]; cache.lookups = res[3];
       if (picker) picker.fill(appNames());
@@ -432,7 +434,6 @@
   // disabling them could save), the AI's estimate, and a confidence that comes
   // from how much measurement backs the number.
   function saveTiles(save, apps) {
-    var esc = Health.esc;
     var m = measuredFor(apps);
     var have = measured.ok && m.matched > 0;
     var values = {
@@ -511,7 +512,6 @@
 
   function renderCleanup(out, row) {
     var parsed = parseCleanup(row.reply);
-    var esc = Health.esc;
     var html = '';
     var actions = appActionRows(parsed);
     var tileApps = actions.rows.length ? actions.rows.map(function (r) { return r.app_name; }) : Object.keys(unusedByApp());

@@ -213,21 +213,25 @@
     if (!result || !result.ok) Health.fail(body, (result && result.error) || 'The search did not return.');
     else Health.table(body, result.rows, columns);
   }
-  function renderBook(parent, key, filter, stamp, results, offset) {
-    var book = BOOKS[key];
+  function reportBlock(titleText, metaText) {
     var article = document.createElement('article');
     article.className = 'report-block';
     var head = document.createElement('div');
     head.className = 'report-head';
     var title = document.createElement('h2');
-    title.textContent = book.title;
+    title.textContent = titleText;
     var meta = document.createElement('p');
     meta.className = 'note';
-    meta.textContent = 'Generated ' + when(stamp)
-      + (book.sections.some(function (section) { return section.host; }) ? ' · host filter ' + filter : '');
+    meta.textContent = metaText;
     head.appendChild(title);
     head.appendChild(meta);
     article.appendChild(head);
+    return article;
+  }
+  function renderBook(parent, key, filter, stamp, results, offset) {
+    var book = BOOKS[key];
+    var article = reportBlock(book.title, 'Generated ' + when(stamp)
+      + (book.sections.some(function (section) { return section.host; }) ? ' · host filter ' + filter : ''));
     book.sections.forEach(function (section, index) {
       addTable(article, section.title, results[offset + index], section.columns);
     });
@@ -295,22 +299,11 @@
     document.getElementById('print').disabled = true;
     running = true;
     document.getElementById('go').disabled = true;
-    runPool(jobs).then(function (results) {
+    Health.koLoadRules().then(function () { return runPool(jobs); }).then(function (results) {
       var stamp = new Date();
       fileName = 'splunk-health-' + scope + '-' + fileWhen(stamp) + '.html';
       if (scope === 'overall') {
-        var article = document.createElement('article');
-        article.className = 'report-block';
-        var head = document.createElement('div');
-        head.className = 'report-head';
-        var title = document.createElement('h2');
-        title.textContent = 'Overall health';
-        var meta = document.createElement('p');
-        meta.className = 'note';
-        meta.textContent = 'Generated ' + when(stamp) + ' · host filter ' + filter + ' · compilation of every dashboard';
-        head.appendChild(title);
-        head.appendChild(meta);
-        article.appendChild(head);
+        var article = reportBlock('Overall health', 'Generated ' + when(stamp) + ' · host filter ' + filter + ' · compilation of every dashboard');
         var offset = 0;
         keys.forEach(function (key) {
           var banner = document.createElement('h2');

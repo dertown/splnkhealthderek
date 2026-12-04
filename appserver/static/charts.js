@@ -2,9 +2,7 @@
 var Charts = (function () {
   var COLORS = ['#58a6ff', '#3fb950', '#d29922', '#f85149', '#a371f7', '#79c0ff', '#ff7b72', '#56d364'];
 
-  function esc(value) {
-    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  }
+  var esc = Health.esc;
 
   function labelFont(name) {
     var n = String(name).length;
@@ -97,8 +95,8 @@ var Charts = (function () {
     el(node, '<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">' + svg + '<div>' + legend + '</div></div>');
   }
 
-  function flow(node, rows, columns, valueKey, selected, onSelect) {
-    if (!rows.length) { node.innerHTML = '<p class="note">No data for this flow.</p>'; return; }
+  // Per column, the total of valueKey for each name.
+  function stageTotals(rows, columns, valueKey) {
     var stages = columns.map(function () { return {}; });
     rows.forEach(function (row) {
       columns.forEach(function (col, index) {
@@ -106,9 +104,28 @@ var Charts = (function () {
         stages[index][name] = (stages[index][name] || 0) + (Number(row[valueKey]) || 0);
       });
     });
-    var names = stages.map(function (stage) {
-      return Object.keys(stage).sort(function (a, b) { return stage[b] - stage[a]; }).slice(0, 12);
-    });
+    return stages;
+  }
+
+  // One topology row's map columns, with the same fallbacks everywhere.
+  function topoFields(row) {
+    return {
+      site: row.environment || 'unknown',
+      host: row.data_source || 'unknown',
+      ingest_method: row.ingest_method || 'Other',
+      family: row.family || 'unknown',
+      endpoint: row.endpoint || 'unknown',
+      splunk_index: row.splunk_index || 'unknown'
+    };
+  }
+
+  function topNames(stage) {
+    return Object.keys(stage).sort(function (a, b) { return stage[b] - stage[a]; }).slice(0, 12);
+  }
+
+  function flow(node, rows, columns, valueKey, selected, onSelect) {
+    if (!rows.length) { node.innerHTML = '<p class="note">No data for this flow.</p>'; return; }
+    var names = stageTotals(rows, columns, valueKey).map(topNames);
     if (selected) {
       rows.forEach(function (row) {
         if ((row[columns[0]] || 'unknown') !== selected) return;
@@ -188,7 +205,7 @@ var Charts = (function () {
         var onPath = !selected || hot[stage + '\n' + name];
         var fill = !selected || onPath ? '#e6edf3' : '#6e7681';
         if (selected && onPath) fill = hostColor;
-        var pick = stage === 0 ? ' data-pick="' + esc(name).replace(/"/g, '&quot;') + '"' : '';
+        var pick = stage === 0 ? ' data-pick="' + esc(name) + '"' : '';
         var weight = selected && onPath ? ' font-weight="700"' : '';
         var fitted = fitText(name, rooms[stage] - 8);
         svg += '<text x="' + xAt[stage] + '" y="' + (pos[stage][name] + 4) + '" fill="' + fill
@@ -216,15 +233,9 @@ var Charts = (function () {
       }
       return true;
     }
-    var stages = columns.map(function () { return {}; });
-    rows.forEach(function (row) {
-      columns.forEach(function (col, index) {
-        var name = row[col] || 'unknown';
-        stages[index][name] = (stages[index][name] || 0) + (Number(row[valueKey]) || 0);
-      });
-    });
+    var stages = stageTotals(rows, columns, valueKey);
     var names = stages.map(function (stage, index) {
-      var list = Object.keys(stage).sort(function (a, b) { return stage[b] - stage[a]; }).slice(0, 12);
+      var list = topNames(stage);
       if (selected[columns[index]] && list.indexOf(selected[columns[index]]) < 0) list.push(selected[columns[index]]);
       rows.forEach(function (row) {
         if (!hotRow(row)) return;
@@ -308,8 +319,9 @@ var Charts = (function () {
 
   function compact(value) {
     var n = Number(value) || 0;
-    if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
-    if (n >= 10000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+    if (n >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (n >= 1e4) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
     return Math.round(n).toLocaleString();
   }
 
@@ -457,10 +469,8 @@ var Charts = (function () {
     var methodHosts = {}, sourceHosts = {}, indexHosts = {};
     var hotIngest = {}, hotSource = {}, hotIndex = {};
     rows.forEach(function (row) {
-      var host = row.data_source || 'unknown';
-      var method = row.ingest_method || 'Other';
-      var source = row.endpoint || 'unknown';
-      var index = row.splunk_index || 'unknown';
+      var f = topoFields(row);
+      var host = f.host, method = f.ingest_method, source = f.endpoint, index = f.splunk_index;
       var amount = Number(row.events) || 0;
       var hot = hotRow(row);
       remember(methodHosts, method, host, amount);
@@ -603,16 +613,12 @@ var Charts = (function () {
       if (!name || name === '__more__' || !field[col]) { restoreFlow(); return; }
       var keep = {};
       rows.forEach(function (row) {
-        var host = row.data_source || 'unknown';
-        var method = row.ingest_method || 'Other';
-        var source = row.endpoint || 'unknown';
-        var index = row.splunk_index || 'unknown';
-        var value = { host: host, ingest_method: method, endpoint: source, splunk_index: index }[col];
-        if (value !== name) return;
-        keep[nodeKey('host', host)] = 1;
-        keep[nodeKey('ingest_method', method)] = 1;
-        keep[nodeKey('endpoint', source)] = 1;
-        keep[nodeKey('splunk_index', index)] = 1;
+        var f = topoFields(row);
+        if (f[col] !== name) return;
+        keep[nodeKey('host', f.host)] = 1;
+        keep[nodeKey('ingest_method', f.ingest_method)] = 1;
+        keep[nodeKey('endpoint', f.endpoint)] = 1;
+        keep[nodeKey('splunk_index', f.splunk_index)] = 1;
       });
       var color = tint(name);
       Array.prototype.forEach.call(node.querySelectorAll('path.flow-link'), function (path) {
@@ -644,5 +650,5 @@ var Charts = (function () {
     });
   }
 
-  return { line: line, pie: pie, flow: flow, topology: topology, sourceFan: flowFan };
+  return { line: line, pie: pie, flow: flow, topology: topology, sourceFan: flowFan, topoFields: topoFields, compact: compact };
 })();

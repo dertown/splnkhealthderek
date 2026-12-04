@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import textwrap
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
@@ -1043,28 +1044,24 @@ Q_TOPO_SRC_STATS = r"""
 | table data_source, first_event, last_event, events, sourcetypes, _color_rank
 """.strip()
 
-Q_TOPO_SRC_TREND = r"""
-| tstats count as events where index=`exec_health_idx` host="$tok_data_source$" earliest=-25h@m latest=@m by _time span=15m
+# One data source, 15-minute volume over 25 hours with its rolling mean and spread.
+TOPO_SRC_SERIES = r"""| tstats count as events where index=`exec_health_idx` host="$tok_data_source$" earliest=-25h@m latest=@m by _time span=15m
 | eval data_source=replace("$tok_data_source$", "[^A-Za-z0-9._:-]", "")
 | where data_source!="none" AND data_source!="" AND data_source!="*"
 | timechart span=15m sum(events) as events
 | fillnull value=0 events
-| streamstats window=96 current=f avg(events) as mean_vol stdev(events) as stdev_vol count as samples
+| streamstats window=96 current=f avg(events) as mean_vol stdev(events) as stdev_vol count as samples"""
+
+Q_TOPO_SRC_TREND = (TOPO_SRC_SERIES + r"""
 | eval sigma=`exec_health_sigma`
 | eval mean=if(samples>=8, round(mean_vol, 1), null())
 | eval drop_bound=if(samples>=8 AND stdev_vol>0, round(mean_vol-(sigma*stdev_vol), 1), null())
 | eval burst_bound=if(samples>=8 AND stdev_vol>0, round(mean_vol+(sigma*stdev_vol), 1), null())
 | eval drop_bound=if(drop_bound<0, 0, drop_bound)
 | table _time, events, mean, drop_bound, burst_bound
-""".strip()
+""").strip()
 
-Q_TOPO_SRC_OUTLIERS = r"""
-| tstats count as events where index=`exec_health_idx` host="$tok_data_source$" earliest=-25h@m latest=@m by _time span=15m
-| eval data_source=replace("$tok_data_source$", "[^A-Za-z0-9._:-]", "")
-| where data_source!="none" AND data_source!="" AND data_source!="*"
-| timechart span=15m sum(events) as events
-| fillnull value=0 events
-| streamstats window=96 current=f avg(events) as mean_vol stdev(events) as stdev_vol count as samples
+Q_TOPO_SRC_OUTLIERS = (TOPO_SRC_SERIES + r"""
 | where _time+900+300 <= now()
 | eval sigma=`exec_health_sigma`
 | eval mean_vol=round(mean_vol, 1), stdev_vol=round(stdev_vol, 1)
@@ -1081,7 +1078,7 @@ Q_TOPO_SRC_OUTLIERS = r"""
 | eval data_source=replace("$tok_data_source$", "[^A-Za-z0-9._:-]", "")
 | sort -_time
 | table bucket, data_source, events, mean_vol, stdev_vol, z_score, outlier, _color_rank
-""".strip()
+""").strip()
 
 
 def heartbeat_learned_core(host_clause: str = "") -> str:
@@ -1116,26 +1113,38 @@ HEARTBEAT_BANDS = (
 )
 
 
-def host_season_core(host_clause: str = "") -> str:
-    """Last complete hour of indexed events vs the same hour on earlier days."""
-    where_host = f" {host_clause}" if host_clause else ""
-    return (
-        f"| tstats count as events where index=`exec_health_idx`{where_host} earliest=-8d@h latest=@h by _time span=1h host\n"
-        '| eval hour=strftime(_time, "%H"), closed=if(_time<relative_time(now(), "@h"), 1, 0)\n'
-        "| eventstats avg(eval(if(closed=1, events, null()))) as typical, stdev(eval(if(closed=1, events, null()))) as spread, count(eval(closed=1)) as samples by host hour\n"
-        '| where _time>=relative_time(now(), "-1h@h") AND _time<relative_time(now(), "@h")\n'
-        "| eval sigma=`exec_health_sigma`\n"
-        "| eval lower=round(typical-(sigma*coalesce(spread, 0)), 1), typical=round(typical, 1), spread=round(coalesce(spread, 0), 1)\n"
-        '| eval season_state=case(samples<`exec_health_season_samples`, "LEARNING", spread>0 AND events<lower AND typical>10, "BELOW", 1=1, "OK")'
-    )
+# Environment-wide hourly volume for the last 7 days with its predict() bound, latest hour only.
+INGEST_PREDICT = r"""| tstats count as count where index=`exec_health_idx` earliest=-7d@h latest=@h by _time span=1h
+| timechart span=1h sum(count) as count
+| fillnull value=0 count
+| predict count as prediction future_timespan=0 holdback=0 upper95=upper lower95=lower algorithm=LLP5
+| tail 1"""
 
 
-def index_season_core() -> str:
-    """Last complete hour per index vs the same hour on earlier days."""
+def liveness_head(clause: str) -> str:
+    """Per host: last indexed data vs last _internal heartbeat, with ages in seconds."""
+    return f"| tstats latest(_time) as last_seen where (index=`exec_health_idx` OR index=_internal) {clause} by index host\n" + LIVENESS_AGES
+
+
+LIVENESS_AGES = r"""| eval kind=if(index="_internal", "heartbeat", "data")
+| stats max(eval(if(kind="data", last_seen, null()))) as last_data, max(eval(if(kind="heartbeat", last_seen, null()))) as last_heartbeat by host
+| eval data_age_sec=now()-last_data, heartbeat_age_sec=now()-last_heartbeat"""
+# Host Heartbeat and the executive rollup must classify hosts the same way.
+LIVENESS_STATE = r"""| eval state=case(
+    isnull(last_data) AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "HEARTBEAT ONLY",
+    data_age_sec > `exec_health_silence_sec` AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "DATA SILENT",
+    (isnull(last_heartbeat) OR heartbeat_age_sec > `exec_health_silence_sec`) AND data_age_sec > `exec_health_silence_sec`, "HOST DOWN",
+    data_age_sec > 900, "DELAYED",
+    1=1, "OK")"""
+
+
+def season_core(by: str, clause: str = "") -> str:
+    """Last complete hour per host or index vs the same hour on earlier days."""
+    where = f" {clause}" if clause else ""
     return (
-        "| tstats count as events where index=`exec_health_idx` earliest=-8d@h latest=@h by _time span=1h index\n"
+        f"| tstats count as events where index=`exec_health_idx`{where} earliest=-8d@h latest=@h by _time span=1h {by}\n"
         '| eval hour=strftime(_time, "%H"), closed=if(_time<relative_time(now(), "@h"), 1, 0)\n'
-        "| eventstats avg(eval(if(closed=1, events, null()))) as typical, stdev(eval(if(closed=1, events, null()))) as spread, count(eval(closed=1)) as samples by index hour\n"
+        f"| eventstats avg(eval(if(closed=1, events, null()))) as typical, stdev(eval(if(closed=1, events, null()))) as spread, count(eval(closed=1)) as samples by {by} hour\n"
         '| where _time>=relative_time(now(), "-1h@h") AND _time<relative_time(now(), "@h")\n'
         "| eval sigma=`exec_health_sigma`\n"
         "| eval lower=round(typical-(sigma*coalesce(spread, 0)), 1), typical=round(typical, 1), spread=round(coalesce(spread, 0), 1)\n"
@@ -1152,10 +1161,7 @@ def host_liveness_findings() -> str:
     fixed cutoff and the 24-hour volume check.
     """
     return (
-        """| tstats latest(_time) as last_seen where (index=`exec_health_idx` OR index=_internal) earliest=-24h latest=now by index host
-| eval kind=if(index="_internal", "heartbeat", "data")
-| stats max(eval(if(kind="data", last_seen, null()))) as last_data, max(eval(if(kind="heartbeat", last_seen, null()))) as last_heartbeat by host
-| eval data_age_sec=now()-last_data, heartbeat_age_sec=now()-last_heartbeat
+        liveness_head("earliest=-24h latest=now") + """
 | eval state=case(isnull(last_data) AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "HEARTBEAT ONLY", data_age_sec > `exec_health_silence_sec` AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "DATA SILENT", (isnull(last_data) OR data_age_sec > `exec_health_silence_sec`) AND (isnull(last_heartbeat) OR heartbeat_age_sec > `exec_health_heartbeat_sec`), "HOST DOWN", 1=1, "OK")
 | append [
 """
@@ -1166,7 +1172,7 @@ def host_liveness_findings() -> str:
 ]
 | append [
 """
-        + host_season_core()
+        + season_core("host")
         + """
 | eval season_events=events, season_typical=typical, season_lower=lower, season_samples=samples, season_hour=hour, season_band=season_state
 | fields host season_events season_typical season_lower season_samples season_hour season_band
@@ -1191,7 +1197,7 @@ def host_liveness_findings() -> str:
 
 
 def index_season_findings() -> str:
-    return index_season_core() + r"""
+    return season_core("index") + r"""
 | where season_state="BELOW" AND events>0
 | eval issue="Index volume below the usual level for this hour", severity="RED", entity=index, evidence="hour="+hour+", events="+tostring(events)+", typical="+tostring(typical)+", lower="+tostring(lower)+", samples="+tostring(samples), suggested_fix="Compare this index at this hour with the same hour on earlier days. A flat 7-day average can call a normal night a drop. This check does not. An index with fewer than 6 days of this hour stays on the 7-day moving average.", fix_type="runbook_index_season", proposed_config="none — human reviews the index sources", action="Review"
 | head 25
@@ -1223,11 +1229,7 @@ def dq_agent_findings_core() -> str:
 | makeresults
 | eval _seed=1
 | append [
-    | tstats count as count where index=`exec_health_idx` earliest=-7d@h latest=@h by _time span=1h
-    | timechart span=1h sum(count) as count
-    | fillnull value=0 count
-    | predict count as prediction future_timespan=0 holdback=0 upper95=upper lower95=lower algorithm=LLP5
-    | tail 1
+""" + textwrap.indent(INGEST_PREDICT, "    ") + r"""
     | where isnotnull(lower) AND count < lower
     | eval issue="Ingestion below learned predict() bound", severity="RED", entity="environment", evidence="hour_count="+tostring(count)+", predict="+tostring(round(prediction,0))+", lower="+tostring(round(lower,0)), suggested_fix="Identify which index dropped vs the 7-day seasonal baseline. Check UF/HF phone-home, HEC tokens, and syslog listeners. Do not raise the learned bound to hide a real drop.", fix_type="investigate", proposed_config="none — human investigates the dropped source", action="Review"
     | table issue, severity, entity, evidence, suggested_fix, fix_type, proposed_config, action
@@ -1573,40 +1575,20 @@ def executive_overview() -> dict:
 # Host heartbeat
 # ---------------------------------------------------------------------------
 
-Q_PHONE_HOME = r"""
-| tstats latest(_time) as last_seen where (index=`exec_health_idx` OR index=_internal) host=$host_filter$ by index host
-| eval kind=if(index="_internal", "heartbeat", "data")
-| stats max(eval(if(kind="data", last_seen, null()))) as last_data, max(eval(if(kind="heartbeat", last_seen, null()))) as last_heartbeat by host
-| eval data_age_sec=now()-last_data, heartbeat_age_sec=now()-last_heartbeat
+Q_PHONE_HOME = (liveness_head("host=$host_filter$") + r"""
 | eval last_data_received=strftime(last_data, "%Y-%m-%d %H:%M:%S")
 | eval last_internal_heartbeat=strftime(last_heartbeat, "%Y-%m-%d %H:%M:%S")
 | eval data_age=tostring(data_age_sec, "duration"), heartbeat_age=tostring(heartbeat_age_sec, "duration")
-| eval state=case(
-    isnull(last_data) AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "HEARTBEAT ONLY",
-    data_age_sec > `exec_health_silence_sec` AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "DATA SILENT",
-    (isnull(last_heartbeat) OR heartbeat_age_sec > `exec_health_silence_sec`) AND data_age_sec > `exec_health_silence_sec`, "HOST DOWN",
-    data_age_sec > 900, "DELAYED",
-    1=1, "OK")
+""" + LIVENESS_STATE + r"""
 | eval _color_rank=case(state="HOST DOWN" OR state="DATA SILENT" OR state="HEARTBEAT ONLY", 1, state="DELAYED", 2, 1=1, 3)
 | table host, last_data_received, last_internal_heartbeat, data_age, heartbeat_age, state, _color_rank
 | sort _color_rank, host
-""".strip()
+""").strip()
 
 def host_state_counts(clause: str) -> str:
     """Hosts per liveness state. Shared with the executive rollup so they agree."""
     return (
-        f"| tstats latest(_time) as last_seen where (index=`exec_health_idx` OR index=_internal) {clause} by index host\n"
-        + r"""| eval kind=if(index="_internal", "heartbeat", "data")
-| stats max(eval(if(kind="data", last_seen, null()))) as last_data, max(eval(if(kind="heartbeat", last_seen, null()))) as last_heartbeat by host
-| eval data_age_sec=now()-last_data, heartbeat_age_sec=now()-last_heartbeat
-| eval state=case(
-    isnull(last_data) AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "HEARTBEAT ONLY",
-    data_age_sec > `exec_health_silence_sec` AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "DATA SILENT",
-    (isnull(last_heartbeat) OR heartbeat_age_sec > `exec_health_silence_sec`) AND data_age_sec > `exec_health_silence_sec`, "HOST DOWN",
-    data_age_sec > 900, "DELAYED",
-    1=1, "OK")
-| stats count as hosts by state
-""".strip()
+        liveness_head(clause) + "\n" + LIVENESS_STATE + "\n| stats count as hosts by state"
     )
 
 
@@ -1627,9 +1609,9 @@ HOST_SEASON_VIEW = r"""
 
 Q_HEARTBEAT_LEARNED = heartbeat_learned_core("host=$host_filter$") + HEARTBEAT_VIEW
 
-Q_HOST_SEASON = host_season_core("host=$host_filter$") + HOST_SEASON_VIEW
+Q_HOST_SEASON = season_core("host", "host=$host_filter$") + HOST_SEASON_VIEW
 
-Q_INDEX_SEASON = index_season_core() + r"""
+Q_INDEX_SEASON = season_core("index") + r"""
 | eval _color_rank=case(season_state="BELOW", 1, season_state="LEARNING", 2, 1=1, 3)
 | table index, hour, events, typical, lower, samples, season_state, _color_rank
 | sort _color_rank, index
@@ -2402,35 +2384,31 @@ Q_DQ_CONFIG_SAMPLE = r"""
 | eval _color_rank=3
 """
 
-Q_DQ_AI_CFG_ROW = r"""
-| makeresults
-| eval stanza="default", mode="off", provider="none", model="none", endpoint="none", api_key="none", inbox_index="_internal", inbox_sourcetype="derek_health_ai_unconfigured", updated_by="system", updated_at="0", note="seed", _seed=1
-| inputlookup append=true dq_agent_ai_config
-| eval stanza=coalesce(stanza, "default")
-| eval _seed=coalesce(_seed, 0)
-| eval key_ok=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", 1, 0)
-| eval rank=case(key_ok=1, 3, _seed=0, 2, 1=1, 1)
-| sort 0 -rank
-| dedup stanza
-| where stanza="default"
-| head 1
-| eval _updated=coalesce(tostring(updated_at), "0")
+# AI provider SPL shared by every search that reads the saved config or calls derekaiping.
+# The saved KV row wins; until the UI saves one, the exec_health_ai_* macros apply.
+AI_CFG_LOOKUP = r"""| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at"""
+AI_CFG_DEFAULTS = r"""| eval _updated=coalesce(tostring(updated_at), "0")
 | eval used_ui=if(_updated="0" OR _updated="", 0, 1)
 | eval mode=if(used_ui=0, "`exec_health_ai_mode`", coalesce(mode, "off"))
 | eval provider=if(used_ui=0, "`exec_health_ai_provider`", coalesce(provider, "none"))
 | eval model=if(used_ui=0, "`exec_health_ai_model`", coalesce(model, "none"))
-| eval endpoint=if(used_ui=0, "`exec_health_ai_endpoint`", coalesce(endpoint, "none"))
-| eval inbox_index=coalesce(inbox_index, "_internal")
-| eval inbox_sourcetype=coalesce(inbox_sourcetype, "derek_health_ai_unconfigured")
-""".strip()
-
-Q_DQ_AI_STATUS = Q_DQ_AI_CFG_ROW + r"""
-| lookup dq_agent_ai_providers provider OUTPUT provider_label, default_endpoint, notes
-| eval endpoint=if(endpoint="none" OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
-| eval key_state=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", "SET", "MISSING")
+| eval endpoint=if(used_ui=0, "`exec_health_ai_endpoint`", coalesce(endpoint, "none"))"""
+AI_KEY_OK = r"""| eval key_ok=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", 1, 0)"""
+AI_ANTHROPIC_FIX = r"""| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
+| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)"""
+AI_PROVIDER_LOOKUP = r"""| lookup dq_agent_ai_providers provider OUTPUT default_endpoint
+| eval endpoint=if(endpoint="none" OR isnull(endpoint) OR endpoint="", coalesce(default_endpoint, "none"), endpoint)"""
+AI_SAVE_LATCH = r"""| eval save="$tok_cfg_save$"
+| eval key_len=tonumber(mvindex(split(save, "|"), 3))
+| eval want="save|".replace(lower("$tok_cfg_provider$"), "[^a-z]", "")."|".replace("$tok_cfg_model$", "[^A-Za-z0-9._-]", "")."|".tostring(key_len)"""
+AI_FORM_CHOICE = r"""| eval provider=replace(lower("$tok_cfg_provider$"), "[^a-z]", "")
+| eval provider=if(provider="openai" OR provider="cisco" OR provider="azure" OR provider="anthropic" OR provider="custom", provider, "none")
+| eval model=replace("$tok_cfg_model$", "[^A-Za-z0-9._-]", "")
+| eval model=if(model="" OR isnull(model), "none", model)"""
+AI_SETUP_FLAGS = r"""| eval key_state=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", "SET", "MISSING")
 | eval model_ok=if(isnotnull(model) AND model!="" AND model!="none", 1, 0)
-| eval endpoint_ok=if(isnotnull(endpoint) AND endpoint!="" AND endpoint!="none", 1, 0)
-| eval setup_reason=case(
+| eval endpoint_ok=if(isnotnull(endpoint) AND endpoint!="" AND endpoint!="none", 1, 0)"""
+AI_SETUP_STATE = r"""| eval setup_reason=case(
     mode!="provider" OR provider="none" OR provider="", "Local only. No provider is saved.",
     key_state!="SET", "Setup incomplete: API key is missing. Enter a key and click SAVE.",
     model_ok=0, "Setup incomplete: model is missing. Enter a model id and click SAVE.",
@@ -2439,7 +2417,52 @@ Q_DQ_AI_STATUS = Q_DQ_AI_CFG_ROW + r"""
 | eval ai_status=case(
     mode!="provider" OR provider="none" OR provider="", "LOCAL",
     key_state="SET" AND model_ok=1 AND endpoint_ok=1, "READY",
-    1=1, "FAILED")
+    1=1, "FAILED")"""
+AI_TEXT_REPLY = r"""| eval status=if(ai_result="replied", "replied", "failed")
+| eval reply=if(ai_result="replied", ai_reply, "none")
+| eval cleanup_error=if(ai_result="replied", "none", coalesce(ai_error, "no reply"))
+| fields - api_key
+| eval _color_rank=if(status="replied", 3, 1)
+| table status, reply, cleanup_error, provider, model, _color_rank"""
+AI_CFG_RESOLVE = "\n".join((AI_CFG_LOOKUP, AI_CFG_DEFAULTS, AI_KEY_OK))
+AI_PROVIDER_ENDPOINT = "\n".join((AI_PROVIDER_LOOKUP, AI_ANTHROPIC_FIX))
+
+
+def ai_text_ask(brief: str) -> str:
+    """Click-only AI ask on $tok_ai_brief$ facts. The reply goes back to the page; nothing is stored."""
+    return "\n".join((
+        "| makeresults",
+        '| eval facts="$tok_ai_brief$", stanza="default"',
+        AI_CFG_RESOLVE,
+        '| where mode="provider" AND provider!="none" AND provider!="" AND key_ok=1 AND len(coalesce(facts, ""))>40',
+        AI_PROVIDER_ENDPOINT,
+        "| eval ai_brief=" + brief,
+        "| eval is_ping=0",
+        "| derekaiping",
+        AI_TEXT_REPLY,
+    ))
+
+Q_DQ_AI_CFG_ROW = (r"""
+| makeresults
+| eval stanza="default", mode="off", provider="none", model="none", endpoint="none", api_key="none", inbox_index="_internal", inbox_sourcetype="derek_health_ai_unconfigured", updated_by="system", updated_at="0", note="seed", _seed=1
+| inputlookup append=true dq_agent_ai_config
+| eval stanza=coalesce(stanza, "default")
+| eval _seed=coalesce(_seed, 0)
+""" + AI_KEY_OK + r"""
+| eval rank=case(key_ok=1, 3, _seed=0, 2, 1=1, 1)
+| sort 0 -rank
+| dedup stanza
+| where stanza="default"
+| head 1
+""" + AI_CFG_DEFAULTS + r"""
+| eval inbox_index=coalesce(inbox_index, "_internal")
+| eval inbox_sourcetype=coalesce(inbox_sourcetype, "derek_health_ai_unconfigured")
+""").strip()
+
+Q_DQ_AI_STATUS = Q_DQ_AI_CFG_ROW + r"""
+| lookup dq_agent_ai_providers provider OUTPUT provider_label, default_endpoint, notes
+| eval endpoint=if(endpoint="none" OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
+""" + AI_SETUP_FLAGS + "\n" + AI_SETUP_STATE + r"""
 | eval status_color=ai_status
 | eval _color_rank=case(ai_status="FAILED", 1, ai_status="READY", 3, 1=1, 3)
 | table setup_reason, ai_status, status_color, mode, provider, provider_label, model, key_state, endpoint, inbox_index, inbox_sourcetype, notes, _color_rank
@@ -2452,22 +2475,12 @@ Q_DQ_AI_STATUS = Q_DQ_AI_CFG_ROW + r"""
 Q_DQ_AI_ASK_WRITE = r"""
 | makeresults
 | eval ask="$tok_ai_ask$", cell="$tok_cell$", finding_id="$tok_finding_id$", entity="$tok_entity$", issue="$tok_issue$", ai_brief="$tok_ai_brief$", stanza="default"
-| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at
-| eval _updated=coalesce(tostring(updated_at), "0")
-| eval used_ui=if(_updated="0" OR _updated="", 0, 1)
-| eval mode=if(used_ui=0, "`exec_health_ai_mode`", coalesce(mode, "off"))
-| eval provider=if(used_ui=0, "`exec_health_ai_provider`", coalesce(provider, "none"))
-| eval model=if(used_ui=0, "`exec_health_ai_model`", coalesce(model, "none"))
-| eval endpoint=if(used_ui=0, "`exec_health_ai_endpoint`", coalesce(endpoint, "none"))
-| eval key_ok=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", 1, 0)
+""" + AI_CFG_RESOLVE + r"""
 | where match(ask, "^(ask|retry)") AND finding_id!="none" AND finding_id!="" AND finding_id!="placeholder" AND mode="provider" AND provider!="none" AND provider!="" AND key_ok=1
 | lookup dq_agent_ai_requests finding_id OUTPUT status AS prev_status, requested_at AS prev_at
 | eval prev_age=coalesce(now()-strptime(coalesce(tostring(prev_at), ""), "%Y-%m-%d %H:%M:%S"), 99999)
 | where NOT (prev_status="replied" AND prev_age<3600 AND cell!="fix")
-| lookup dq_agent_ai_providers provider OUTPUT default_endpoint
-| eval endpoint=if(endpoint="none" OR isnull(endpoint) OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
-| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
-| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)
+""" + AI_PROVIDER_ENDPOINT + r"""
 | eval actor="human_dashboard", requested_at=strftime(now(), "%Y-%m-%d %H:%M:%S")
 | eval entity=if(entity="" OR isnull(entity), "none", entity)
 | eval issue=if(issue="" OR isnull(issue), "none", issue)
@@ -2505,19 +2518,9 @@ Q_DQ_AI_ASK_WRITE = r"""
 Q_DQ_AI_TICKET = r"""
 | makeresults
 | eval ask="$tok_ai_ask$", finding_id="$tok_finding_id$", entity="$tok_entity$", issue="$tok_issue$", facts="$tok_ai_brief$", stanza="default"
-| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at
-| eval _updated=coalesce(tostring(updated_at), "0")
-| eval used_ui=if(_updated="0" OR _updated="", 0, 1)
-| eval mode=if(used_ui=0, "`exec_health_ai_mode`", coalesce(mode, "off"))
-| eval provider=if(used_ui=0, "`exec_health_ai_provider`", coalesce(provider, "none"))
-| eval model=if(used_ui=0, "`exec_health_ai_model`", coalesce(model, "none"))
-| eval endpoint=if(used_ui=0, "`exec_health_ai_endpoint`", coalesce(endpoint, "none"))
-| eval key_ok=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", 1, 0)
+""" + AI_CFG_RESOLVE + r"""
 | where ask="ask" AND finding_id!="none" AND finding_id!="" AND finding_id!="placeholder" AND mode="provider" AND provider!="none" AND provider!="" AND key_ok=1
-| lookup dq_agent_ai_providers provider OUTPUT default_endpoint
-| eval endpoint=if(endpoint="none" OR isnull(endpoint) OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
-| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
-| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)
+""" + AI_PROVIDER_ENDPOINT + r"""
 | eval ai_brief="Write a Splunk Support ticket a person can copy and paste. Use only the facts below. Do not invent counts, dates, host names, or searches. If a number or date is not in the facts, write not measured. Do not include secrets, certificates, or HEC token values. Reply with only the markdown below, and put each heading on its own line. For Estate evidence and Measured effect, fill the parentheses with the collection method, the date, and the count. Under Estate evidence, include one sample search when the facts contain a check search; otherwise write No sample search applies. Facts: "+facts+". Ticket: ## Subject. ## Environment. ## Summary. ## Estate evidence (how it was collected, date, count). ## Measured effect (what was measured, time window, how many items). ## Documentation we relied on. ## Questions for Splunk. ## Impact. ## What we have not verified."
 | eval is_ping=0
 | derekaiping
@@ -2580,15 +2583,10 @@ Q_DQ_AI_MODELS = r"""
 # an older version is replaced with "none", so the person enters it again.
 Q_DQ_AI_SAVE_CONFIG = r"""
 | makeresults
-| eval save="$tok_cfg_save$"
-| eval key_len=tonumber(mvindex(split(save, "|"), 3))
-| eval want="save|".replace(lower("$tok_cfg_provider$"), "[^a-z]", "")."|".replace("$tok_cfg_model$", "[^A-Za-z0-9._-]", "")."|".tostring(key_len)
+""" + AI_SAVE_LATCH + r"""
 | eval stanza="default", _key="default"
 | lookup dq_agent_ai_config stanza OUTPUT inbox_index AS prev_inbox, inbox_sourcetype AS prev_st, endpoint AS prev_endpoint, api_key AS prev_key
-| eval provider=replace(lower("$tok_cfg_provider$"), "[^a-z]", "")
-| eval provider=if(provider="openai" OR provider="cisco" OR provider="azure" OR provider="anthropic" OR provider="custom", provider, "none")
-| eval model=replace("$tok_cfg_model$", "[^A-Za-z0-9._-]", "")
-| eval model=if(model="" OR isnull(model), "none", model)
+""" + AI_FORM_CHOICE + r"""
 | lookup dq_agent_ai_config stanza OUTPUT key_len AS prev_len
 | eval api_key=case(provider="none", "none", key_len>0, "stored", prev_key="stored", "stored", 1=1, "none")
 | eval key_len=case(api_key="none", 0, key_len>0, key_len, 1=1, coalesce(prev_len, 0))
@@ -2596,8 +2594,7 @@ Q_DQ_AI_SAVE_CONFIG = r"""
 | eval mode=if(provider="none", "off", "provider")
 | lookup dq_agent_ai_providers provider OUTPUT default_endpoint
 | eval endpoint=coalesce(default_endpoint, prev_endpoint, "none")
-| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
-| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)
+""" + AI_ANTHROPIC_FIX + r"""
 | eval inbox_index=coalesce(prev_inbox, "main")
 | eval inbox_sourcetype=coalesce(prev_st, "derek_health_ai")
 | eval updated_by="human_dashboard", updated_at=strftime(now(), "%Y-%m-%d %H:%M:%S"), note="ui_config"
@@ -2618,20 +2615,14 @@ Q_DQ_AI_SAVE_CONFIG = r"""
 # command (Python, runs on the search head) and records PASS/FAIL in dq_agent_ai_requests.
 Q_DQ_AI_CONN_WRITE = r"""
 | makeresults
-| eval save="$tok_cfg_save$"
-| eval key_len=tonumber(mvindex(split(save, "|"), 3))
-| eval want="save|".replace(lower("$tok_cfg_provider$"), "[^a-z]", "")."|".replace("$tok_cfg_model$", "[^A-Za-z0-9._-]", "")."|".tostring(key_len)
+""" + AI_SAVE_LATCH + r"""
 | eval stanza="default"
 | lookup dq_agent_ai_config stanza OUTPUT api_key AS prev_key, endpoint AS prev_endpoint
-| eval provider=replace(lower("$tok_cfg_provider$"), "[^a-z]", "")
-| eval provider=if(provider="openai" OR provider="cisco" OR provider="azure" OR provider="anthropic" OR provider="custom", provider, "none")
-| eval model=replace("$tok_cfg_model$", "[^A-Za-z0-9._-]", "")
-| eval model=if(model="" OR isnull(model), "none", model)
+""" + AI_FORM_CHOICE + r"""
 | eval api_key=if(provider="none", "none", coalesce(prev_key, "none"))
 | lookup dq_agent_ai_providers provider OUTPUT default_endpoint
 | eval endpoint=coalesce(default_endpoint, prev_endpoint, "none")
-| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
-| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)
+""" + AI_ANTHROPIC_FIX + r"""
 | eval key_ok=if(api_key="stored", 1, 0)
 | eval model_ok=if(model!="none" AND model!="", 1, 0)
 | eval endpoint_ok=if(match(lower(coalesce(endpoint, "")), "^https://[a-z0-9]"), 1, 0)
@@ -2658,23 +2649,10 @@ Q_DQ_AI_CONN_WRITE = r"""
 Q_DQ_AI_CONN_TEST = Q_DQ_AI_CFG_ROW + r"""
 | lookup dq_agent_ai_providers provider OUTPUT provider_label, default_endpoint, notes
 | eval endpoint=if(endpoint="none" OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
-| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
-| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)
-| eval key_state=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", "SET", "MISSING")
-| eval model_ok=if(isnotnull(model) AND model!="" AND model!="none", 1, 0)
-| eval endpoint_ok=if(isnotnull(endpoint) AND endpoint!="" AND endpoint!="none", 1, 0)
+""" + AI_ANTHROPIC_FIX + "\n" + AI_SETUP_FLAGS + r"""
 | eval endpoint_https=if(match(lower(coalesce(endpoint, "")), "^https://[a-z0-9]"), 1, 0)
 | eval key_shape=if(api_key="stored", "ok", "bad")
-| eval setup_reason=case(
-    mode!="provider" OR provider="none" OR provider="", "Local only. No provider is saved.",
-    key_state!="SET", "Setup incomplete: API key is missing. Enter a key and click SAVE.",
-    model_ok=0, "Setup incomplete: model is missing. Enter a model id and click SAVE.",
-    endpoint_ok=0, "Setup incomplete: ".coalesce(provider_label, provider)." has no endpoint. Set default_endpoint in the provider catalog, then SAVE again.",
-    1=1, "Ready. Provider ".coalesce(provider_label, provider).", model ".model.", key SET.")
-| eval ai_status=case(
-    mode!="provider" OR provider="none" OR provider="", "LOCAL",
-    key_state="SET" AND model_ok=1 AND endpoint_ok=1, "READY",
-    1=1, "FAILED")
+""" + AI_SETUP_STATE + r"""
 | fields - api_key
 | eval finding_id="connection_test"
 | lookup dq_agent_ai_requests finding_id OUTPUT status AS ping_status, requested_at AS ping_at, note AS ping_note, provider AS ping_provider
@@ -2719,7 +2697,7 @@ Q_DQ_AI_ASK_STATUS = r"""
 | eval mode=if(used_ui=0, "`exec_health_ai_mode`", coalesce(mode, "off"))
 | eval provider=if(used_ui=0, "`exec_health_ai_provider`", coalesce(provider, "none"))
 | eval model=if(used_ui=0, "`exec_health_ai_model`", coalesce(model, "none"))
-| eval key_ok=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", 1, 0)
+""" + AI_KEY_OK + r"""
 | eval picked=if(finding_id!="none" AND finding_id!="" AND finding_id!="placeholder", 1, 0)
 | eval configured=if(mode="provider" AND provider!="none" AND provider!="" AND key_ok=1 AND isnotnull(model) AND model!="none" AND model!="", 1, 0)
 | lookup dq_agent_ai_requests finding_id OUTPUT status AS req_status, requested_at, provider AS req_provider, note AS req_note
@@ -3130,7 +3108,7 @@ def ai_provider_setup() -> dict:
     }
 
 
-APP_VERSION = "1.7.97"
+APP_VERSION = "1.7.98"
 APP_ID = "splunk_exec_health"
 APP_LABEL = "Splunk IQ"
 
@@ -3315,15 +3293,10 @@ SS_HEADER = """# GENERATED by tools/build_dashboards.py — edit the generator, 
 # Do not store SMTP passwords, API tokens, or Slack webhook URLs in this file.
 """
 
-SS_INGESTION = r"""
-| tstats count as count where index=`exec_health_idx` earliest=-7d@h latest=@h by _time span=1h
-| timechart span=1h sum(count) as count
-| fillnull value=0 count
-| predict count as prediction future_timespan=0 holdback=0 upper95=upper lower95=lower algorithm=LLP5
-| tail 1
+SS_INGESTION = (INGEST_PREDICT + r"""
 | eval deviation_pct=if(prediction>0, round(((count-prediction)/prediction)*100, 1), 0)
 | where isnotnull(lower) AND count < lower
-""".strip()
+""").strip()
 
 SS_HOST_DROP = host_baseline_core() + r"""
 | where baseline_state="ALERT"
@@ -3335,16 +3308,12 @@ SS_HEC_SILENCE = hec_state_core() + r"""
 | table token, token_label, owner, baseline_eps, recent_events, silent_minutes
 """
 
-SS_DATA_SILENT = r"""
-| tstats latest(_time) as last_seen where (index=`exec_health_idx` OR index=_internal) earliest=-24h latest=now by index host
-| eval kind=if(index="_internal", "heartbeat", "data")
-| stats max(eval(if(kind="data", last_seen, null()))) as last_data, max(eval(if(kind="heartbeat", last_seen, null()))) as last_heartbeat by host
-| eval data_age_sec=now()-last_data, heartbeat_age_sec=now()-last_heartbeat
+SS_DATA_SILENT = (liveness_head("earliest=-24h latest=now") + r"""
 | eval state=case(isnull(last_data) AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "HEARTBEAT ONLY", data_age_sec > `exec_health_silence_sec` AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "DATA SILENT", 1=1, "OK")
 | where state="DATA SILENT" OR state="HEARTBEAT ONLY"
 | eval last_data_received=strftime(last_data, "%Y-%m-%d %H:%M:%S"), last_internal_heartbeat=strftime(last_heartbeat, "%Y-%m-%d %H:%M:%S")
 | table host, last_data_received, last_internal_heartbeat, data_age_sec, heartbeat_age_sec, state
-""".strip()
+""").strip()
 
 # Shared alert settings. Per-entity alerts use digest_mode=0 because Splunk only
 # applies alert.suppress.fields to per-result alerting.
@@ -3576,61 +3545,11 @@ Q_KO_APP_NAMES = r"""
 # Asks the saved AI provider how to disable unused knowledge objects. The facts
 # come from the page (counts plus sample unused names). The search never disables
 # anything; it returns a suggestion and an estimated savings range.
-Q_KO_CLEANUP = r"""
-| makeresults
-| eval facts="$tok_ai_brief$", stanza="default"
-| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at
-| eval _updated=coalesce(tostring(updated_at), "0")
-| eval used_ui=if(_updated="0" OR _updated="", 0, 1)
-| eval mode=if(used_ui=0, "`exec_health_ai_mode`", coalesce(mode, "off"))
-| eval provider=if(used_ui=0, "`exec_health_ai_provider`", coalesce(provider, "none"))
-| eval model=if(used_ui=0, "`exec_health_ai_model`", coalesce(model, "none"))
-| eval endpoint=if(used_ui=0, "`exec_health_ai_endpoint`", coalesce(endpoint, "none"))
-| eval key_ok=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", 1, 0)
-| where mode="provider" AND provider!="none" AND provider!="" AND key_ok=1 AND len(coalesce(facts, ""))>40
-| lookup dq_agent_ai_providers provider OUTPUT default_endpoint
-| eval endpoint=if(endpoint="none" OR isnull(endpoint) OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
-| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
-| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)
-| eval ai_brief="Role: Derek+ Knowledge Object cleaner. Recommend which unused knowledge objects to disable to improve search-head performance. Do not delete anything. Do not disable splunk_exec_health, search, launcher, Technology Add-ons, SA or DA add-ons, CIM, ES, ITSI, SOAR, UBA, ESCU, or other Required objects. A human must confirm every disable. Use only the inventory facts. If a number is not in the facts, write not measured. When the facts include measured search-head load, base every savings range on it: disabling an app cannot save more than that app's measured share, unused dashboards save almost nothing because nobody opens them, and most savings come from scheduled searches and accelerations that still run. Name the measured numbers in each savings reason. Reply in under 600 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use: Priority actions, Leave alone. Then end with these lines and nothing after them, each on its own line, with fields separated by a semicolon. First exactly three savings lines, labeled as estimates not measurements: SAVE_CPU: low, medium, or high; rough percent range of search-head CPU such as 2-5%; confidence high, medium, or low; short reason. SAVE_SCHEDULED: low, medium, or high; rough percent range of scheduled-search load; confidence high, medium, or low; short reason. SAVE_MEMORY: low, medium, or high; rough percent range of search-head memory; confidence high, medium, or low; short reason. Then CONFIDENCE: high, medium, or low, then a short reason. Then SAVINGS: one sentence with the overall estimated range. Then one APP line for each app you recommend acting on, most important first, up to 15, using only app folder names from the facts: APP: app folder name; action (disable app, disable dashboards, disable macros, or review); short reason. Facts: "+facts+". Do not request secrets or HEC token values."
-| eval is_ping=0
-| derekaiping
-| eval status=if(ai_result="replied", "replied", "failed")
-| eval reply=if(ai_result="replied", ai_reply, "none")
-| eval cleanup_error=if(ai_result="replied", "none", coalesce(ai_error, "no reply"))
-| fields - api_key
-| eval _color_rank=if(status="replied", 3, 1)
-| table status, reply, cleanup_error, provider, model, _color_rank
-""".strip()
+Q_KO_CLEANUP = ai_text_ask(r'''"Role: Derek+ Knowledge Object cleaner. Recommend which unused knowledge objects to disable to improve search-head performance. Do not delete anything. Do not disable splunk_exec_health, search, launcher, Technology Add-ons, SA or DA add-ons, CIM, ES, ITSI, SOAR, UBA, ESCU, or other Required objects. A human must confirm every disable. Use only the inventory facts. If a number is not in the facts, write not measured. When the facts include measured search-head load, base every savings range on it: disabling an app cannot save more than that app's measured share, unused dashboards save almost nothing because nobody opens them, and most savings come from scheduled searches and accelerations that still run. Name the measured numbers in each savings reason. Reply in under 600 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use: Priority actions, Leave alone. Then end with these lines and nothing after them, each on its own line, with fields separated by a semicolon. First exactly three savings lines, labeled as estimates not measurements: SAVE_CPU: low, medium, or high; rough percent range of search-head CPU such as 2-5%; confidence high, medium, or low; short reason. SAVE_SCHEDULED: low, medium, or high; rough percent range of scheduled-search load; confidence high, medium, or low; short reason. SAVE_MEMORY: low, medium, or high; rough percent range of search-head memory; confidence high, medium, or low; short reason. Then CONFIDENCE: high, medium, or low, then a short reason. Then SAVINGS: one sentence with the overall estimated range. Then one APP line for each app you recommend acting on, most important first, up to 15, using only app folder names from the facts: APP: app folder name; action (disable app, disable dashboards, disable macros, or review); short reason. Facts: "+facts+". Do not request secrets or HEC token values."''')
 
 # Classify leftover unused app folders as KEEP (TA / premium / system) or REVIEW.
 # The page already hid known prefixes; this pass catches odd folder names.
-Q_KO_CLASSIFY = r"""
-| makeresults
-| eval facts="$tok_ai_brief$", stanza="default"
-| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at
-| eval _updated=coalesce(tostring(updated_at), "0")
-| eval used_ui=if(_updated="0" OR _updated="", 0, 1)
-| eval mode=if(used_ui=0, "`exec_health_ai_mode`", coalesce(mode, "off"))
-| eval provider=if(used_ui=0, "`exec_health_ai_provider`", coalesce(provider, "none"))
-| eval model=if(used_ui=0, "`exec_health_ai_model`", coalesce(model, "none"))
-| eval endpoint=if(used_ui=0, "`exec_health_ai_endpoint`", coalesce(endpoint, "none"))
-| eval key_ok=if(isnotnull(api_key) AND api_key!="" AND api_key!="none", 1, 0)
-| where mode="provider" AND provider!="none" AND provider!="" AND key_ok=1 AND len(coalesce(facts, ""))>40
-| lookup dq_agent_ai_providers provider OUTPUT default_endpoint
-| eval endpoint=if(endpoint="none" OR isnull(endpoint) OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
-| eval endpoint=if(provider="anthropic" AND NOT match(lower(coalesce(endpoint, "")), "anthropic"), "https://api.anthropic.com/v1/messages", endpoint)
-| eval model=if(provider="anthropic" AND (NOT match(lower(coalesce(model, "")), "^claude") OR lower(coalesce(model, ""))="claude-opus-4" OR match(lower(coalesce(model, "")), "^claude-3-")), "claude-haiku-5-5", model)
-| eval ai_brief="Role: Derek+ knowledge-object classifier. Decide which Splunk app folders must stay enabled for the platform, a Technology Add-on, a supporting add-on, or a premium product (ES, ITSI, SOAR, UBA, ESCU, CIM, DB Connect, Stream). KEEP those. REVIEW custom unused content. Reply with exactly two lines and nothing else. KEEP: comma-separated app folder names, or none. REVIEW: comma-separated app folder names, or none. Use only names from the facts. Facts: "+facts+". Do not request secrets."
-| eval is_ping=0
-| derekaiping
-| eval status=if(ai_result="replied", "replied", "failed")
-| eval reply=if(ai_result="replied", ai_reply, "none")
-| eval cleanup_error=if(ai_result="replied", "none", coalesce(ai_error, "no reply"))
-| fields - api_key
-| eval _color_rank=if(status="replied", 3, 1)
-| table status, reply, cleanup_error, provider, model, _color_rank
-""".strip()
+Q_KO_CLASSIFY = ai_text_ask(r'''"Role: Derek+ knowledge-object classifier. Decide which Splunk app folders must stay enabled for the platform, a Technology Add-on, a supporting add-on, or a premium product (ES, ITSI, SOAR, UBA, ESCU, CIM, DB Connect, Stream). KEEP those. REVIEW custom unused content. Reply with exactly two lines and nothing else. KEEP: comma-separated app folder names, or none. REVIEW: comma-separated app folder names, or none. Use only names from the facts. Facts: "+facts+". Do not request secrets."''')
 
 # Measured search-head load by app over the last 7 days, used to ground the AI
 # cleanup estimates and to rate their confidence. Platform instrumentation logs
@@ -3673,11 +3592,37 @@ search index=_introspection sourcetype=splunk_resource_usage ((component=PerProc
 | table app, cpu_sec, cpu_pct, cpu_share, sched_cpu_pct, accel_cpu_pct, dash_cpu_pct, adhoc_cpu_pct, avg_mem_mb, mem_pct, searches, sched_runs, skipped, sched_run_sec, sched_searches, sched_share, hosts, coverage_days
 """.strip()
 
+# Usage inputs and status rules shared by the live knowledge-object searches and
+# the cached variants that swap _KO_VIEW_HITS, _KO_APP_HITS, and _KO_SCHED for the cache.
+KO_UI_PAGES = "search|reports|dashboards|alerts|home|job_manager|job_management|report|alert|search_job_inspector"
+_KO_WEB = r"""search index=_internal (sourcetype=splunk_web_access OR sourcetype=splunkd_ui_access) method=GET status=200 earliest=-$tok_ko_window$"""
+_KO_SCHED = r"""search index=_internal sourcetype=scheduler earliest=-$tok_ko_window$ savedsearch_name=*
+    | stats max(_time) AS last_epoch by savedsearch_name
+    | rename savedsearch_name AS ss"""
+_KO_VIEW_HITS = _KO_WEB + r"""
+    | rex field=uri_path "/app/(?<app_name>[^/]+)/(?<ko_name>[^/?]+)$"
+    | where isnotnull(app_name) AND isnotnull(ko_name)
+    | where NOT match(ko_name, "^(""" + KO_UI_PAGES + r""")$")
+    | stats max(_time) AS last_epoch, count AS views, dc(user) AS users by app_name ko_name"""
+_KO_APP_HITS = _KO_WEB + r"""
+    | rex field=uri_path "/app/(?<app_name>[^/]+)/"
+    | where isnotnull(app_name) AND app_name!="-" AND app_name!="launcher"
+    | stats max(_time) AS last_epoch, count AS views, dc(user) AS users by app_name"""
+KO_LAST_USED = r"""| eval src=mvjoin(src, "|")
+| where match(src, "inv")
+| eval last_used=if(isnotnull(last_epoch), strftime(last_epoch, "%Y-%m-%d %H:%M"), "never")"""
+KO_RANK = r'| eval _color_rank=case(usage="Unused", 1, usage="Disabled", 2, 1=1, 3)'
+KO_VIEW_STATUS = "\n".join((KO_LAST_USED, r"""| eval views=coalesce(views, 0), users=coalesce(users, 0), enabled=if(enabled=0, 0, 1)
+| eval usage=case(enabled=0, "Disabled", isnull(last_epoch), "Unused", 1=1, "In use")""", KO_RANK))
+KO_REF_STATUS = "\n".join((KO_LAST_USED, r"""| eval refs=coalesce(refs, 0), enabled=if(enabled=0, 0, 1)
+| eval usage=case(enabled=0, "Disabled", refs=0, "Unused", 1=1, "In use")""", KO_RANK, r"""| sort 0 _color_rank app_name ko_name
+| table app_name, ko_name, owner, sharing, last_used, refs, usage"""))
+
 # Knowledge objects on this search head. Inventory is REST. Last used for
 # dashboards and apps is UI access in _internal. Macros and lookup files are
 # unused when no saved search in the look-back references them; last used is
 # the latest scheduler run of a search that does.
-Q_KO_DASHBOARDS = r"""
+Q_KO_DASHBOARDS = (r"""
 | rest `exec_health_ko_rest` /servicesNS/-/-/data/ui/views
 | rename title AS ko_name, "eai:acl.app" AS app_name, "eai:acl.owner" AS owner, "eai:acl.sharing" AS sharing
 | eval label=coalesce(label, ko_name)
@@ -3685,25 +3630,16 @@ Q_KO_DASHBOARDS = r"""
 | eval src="inv"
 | fields app_name ko_name label owner sharing enabled src
 | append [
-    search index=_internal (sourcetype=splunk_web_access OR sourcetype=splunkd_ui_access) method=GET status=200 earliest=-$tok_ko_window$
-    | rex field=uri_path "/app/(?<app_name>[^/]+)/(?<ko_name>[^/?]+)$"
-    | where isnotnull(app_name) AND isnotnull(ko_name)
-    | where NOT match(ko_name, "^(search|reports|dashboards|alerts|home|job_manager|job_management|report|alert|search_job_inspector)$")
-    | stats max(_time) AS last_epoch, count AS views, dc(user) AS users by app_name ko_name
+    """ + _KO_VIEW_HITS + r"""
     | eval src="use"
 ]
 | stats latest(label) AS label, latest(owner) AS owner, latest(sharing) AS sharing, max(enabled) AS enabled, max(last_epoch) AS last_epoch, max(views) AS views, max(users) AS users, values(src) AS src by app_name ko_name
-| eval src=mvjoin(src, "|")
-| where match(src, "inv")
-| eval last_used=if(isnotnull(last_epoch), strftime(last_epoch, "%Y-%m-%d %H:%M"), "never")
-| eval views=coalesce(views, 0), users=coalesce(users, 0), enabled=if(enabled=0, 0, 1)
-| eval usage=case(enabled=0, "Disabled", isnull(last_epoch), "Unused", 1=1, "In use")
-| eval _color_rank=case(usage="Unused", 1, usage="Disabled", 2, 1=1, 3)
+""" + KO_VIEW_STATUS + r"""
 | sort 0 _color_rank app_name ko_name
 | table app_name, label, ko_name, owner, sharing, last_used, views, users, usage
-""".strip()
+""").strip()
 
-Q_KO_APPS = r"""
+Q_KO_APPS = (r"""
 | rest `exec_health_ko_rest` /services/apps/local
 | rename title AS app_name
 | eval label=coalesce(label, app_name)
@@ -3712,24 +3648,16 @@ Q_KO_APPS = r"""
 | eval src="inv"
 | fields app_name label owner enabled visible src version
 | append [
-    search index=_internal (sourcetype=splunk_web_access OR sourcetype=splunkd_ui_access) method=GET status=200 earliest=-$tok_ko_window$
-    | rex field=uri_path "/app/(?<app_name>[^/]+)/"
-    | where isnotnull(app_name) AND app_name!="-" AND app_name!="launcher"
-    | stats max(_time) AS last_epoch, count AS views, dc(user) AS users by app_name
+    """ + _KO_APP_HITS + r"""
     | eval src="use"
 ]
 | stats latest(label) AS label, latest(owner) AS owner, max(enabled) AS enabled, max(visible) AS visible, latest(version) AS version, max(last_epoch) AS last_epoch, max(views) AS views, max(users) AS users, values(src) AS src by app_name
-| eval src=mvjoin(src, "|")
-| where match(src, "inv")
-| eval last_used=if(isnotnull(last_epoch), strftime(last_epoch, "%Y-%m-%d %H:%M"), "never")
-| eval views=coalesce(views, 0), users=coalesce(users, 0), enabled=if(enabled=0, 0, 1)
-| eval usage=case(enabled=0, "Disabled", isnull(last_epoch), "Unused", 1=1, "In use")
-| eval _color_rank=case(usage="Unused", 1, usage="Disabled", 2, 1=1, 3)
+""" + KO_VIEW_STATUS + r"""
 | sort 0 _color_rank app_name
 | table app_name, label, version, owner, visible, last_used, views, users, usage
-""".strip()
+""").strip()
 
-Q_KO_MACROS = r"""
+Q_KO_MACROS = (r"""
 | rest `exec_health_ko_rest` /servicesNS/-/-/admin/macros
 | rename title AS ko_name, "eai:acl.app" AS app_name, "eai:acl.owner" AS owner, "eai:acl.sharing" AS sharing
 | eval enabled=if(disabled="1" OR disabled="true", 0, 1)
@@ -3745,25 +3673,16 @@ Q_KO_MACROS = r"""
     | fields simple ss src
 ]
 | append [
-    search index=_internal sourcetype=scheduler earliest=-$tok_ko_window$ savedsearch_name=*
-    | stats max(_time) AS last_epoch by savedsearch_name
-    | rename savedsearch_name AS ss
+    """ + _KO_SCHED + r"""
     | eval src="run"
     | fields ss last_epoch src
 ]
 | eventstats max(last_epoch) AS ss_last by ss
 | stats latest(app_name) AS app_name, latest(ko_name) AS ko_name, latest(owner) AS owner, latest(sharing) AS sharing, max(enabled) AS enabled, dc(eval(if(src="ref", ss, null()))) AS refs, max(ss_last) AS last_epoch, values(src) AS src by simple
-| eval src=mvjoin(src, "|")
-| where match(src, "inv")
-| eval last_used=if(isnotnull(last_epoch), strftime(last_epoch, "%Y-%m-%d %H:%M"), "never")
-| eval refs=coalesce(refs, 0), enabled=if(enabled=0, 0, 1)
-| eval usage=case(enabled=0, "Disabled", refs=0, "Unused", 1=1, "In use")
-| eval _color_rank=case(usage="Unused", 1, usage="Disabled", 2, 1=1, 3)
-| sort 0 _color_rank app_name ko_name
-| table app_name, ko_name, owner, sharing, last_used, refs, usage
-""".strip()
+""" + KO_REF_STATUS + r"""
+""").strip()
 
-Q_KO_LOOKUPS = r"""
+Q_KO_LOOKUPS = (r"""
 | rest `exec_health_ko_rest` /servicesNS/-/-/data/lookup-table-files
 | rename title AS ko_name, "eai:acl.app" AS app_name, "eai:acl.owner" AS owner, "eai:acl.sharing" AS sharing
 | eval enabled=1, src="inv"
@@ -3777,23 +3696,14 @@ Q_KO_LOOKUPS = r"""
     | fields ko_name ss src
 ]
 | append [
-    search index=_internal sourcetype=scheduler earliest=-$tok_ko_window$ savedsearch_name=*
-    | stats max(_time) AS last_epoch by savedsearch_name
-    | rename savedsearch_name AS ss
+    """ + _KO_SCHED + r"""
     | eval src="run"
     | fields ss last_epoch src
 ]
 | eventstats max(last_epoch) AS ss_last by ss
 | stats latest(app_name) AS app_name, latest(owner) AS owner, latest(sharing) AS sharing, max(enabled) AS enabled, dc(eval(if(src="ref", ss, null()))) AS refs, max(ss_last) AS last_epoch, values(src) AS src by ko_name
-| eval src=mvjoin(src, "|")
-| where match(src, "inv")
-| eval last_used=if(isnotnull(last_epoch), strftime(last_epoch, "%Y-%m-%d %H:%M"), "never")
-| eval refs=coalesce(refs, 0), enabled=if(enabled=0, 0, 1)
-| eval usage=case(enabled=0, "Disabled", refs=0, "Unused", 1=1, "In use")
-| eval _color_rank=case(usage="Unused", 1, usage="Disabled", 2, 1=1, 3)
-| sort 0 _color_rank app_name ko_name
-| table app_name, ko_name, owner, sharing, last_used, refs, usage
-""".strip()
+""" + KO_REF_STATUS + r"""
+""").strip()
 
 
 # Scheduler log rows for the app's own Exec Health searches. The heal panel uses
@@ -3909,7 +3819,6 @@ Q_HEARTBEAT_LEARNED_CACHED = (
 # A "coverage" row records the first day each run scanned, so the handler knows
 # how many days of history the cache holds.
 KO_USAGE_FIELDS = ["kind", "app_name", "ko_name", "day", "last_epoch", "views", "users"]
-KO_UI_PAGES = "search|reports|dashboards|alerts|home|job_manager|job_management|report|alert|search_job_inspector"
 Q_KO_USAGE_BUILD = (
     r"""search index=_internal (((sourcetype=splunk_web_access OR sourcetype=splunkd_ui_access) method=GET status=200) OR (sourcetype=scheduler savedsearch_name=*))
 | rex field=uri_path "/app/(?<web_app>[^/]+)/"
@@ -3940,10 +3849,6 @@ Q_KO_USAGE_BUILD = (
     + _meta_write("ko_usage", 'stats count AS rows, min(eval(if(kind="coverage", day, null()))) AS covered_from')
 )
 
-_KO_WEB = r"""search index=_internal (sourcetype=splunk_web_access OR sourcetype=splunkd_ui_access) method=GET status=200 earliest=-$tok_ko_window$"""
-_KO_SCHED = r"""search index=_internal sourcetype=scheduler earliest=-$tok_ko_window$ savedsearch_name=*
-    | stats max(_time) AS last_epoch by savedsearch_name
-    | rename savedsearch_name AS ss"""
 _KO_SINCE = r'| where day>=relative_time(now(), "-$tok_ko_window$@d")'
 _KO_USAGE = "| inputlookup " + cache_collection("ko_usage")
 
@@ -3962,19 +3867,12 @@ _KO_SCHED_CACHED = (
     + "\n    | stats max(last_epoch) AS last_epoch by ko_name\n    | rename ko_name AS ss"
 )
 Q_KO_DASHBOARDS_CACHED = _ko_cached(Q_KO_DASHBOARDS, [(
-    _KO_WEB + r"""
-    | rex field=uri_path "/app/(?<app_name>[^/]+)/(?<ko_name>[^/?]+)$"
-    | where isnotnull(app_name) AND isnotnull(ko_name)
-    | where NOT match(ko_name, "^(""" + KO_UI_PAGES + r""")$")
-    | stats max(_time) AS last_epoch, count AS views, dc(user) AS users by app_name ko_name""",
+    _KO_VIEW_HITS,
     _KO_USAGE + ' where kind="view"\n    ' + _KO_SINCE
     + "\n    | stats max(last_epoch) AS last_epoch, sum(views) AS views, dc(users) AS users by app_name ko_name",
 )])
 Q_KO_APPS_CACHED = _ko_cached(Q_KO_APPS, [(
-    _KO_WEB + r"""
-    | rex field=uri_path "/app/(?<app_name>[^/]+)/"
-    | where isnotnull(app_name) AND app_name!="-" AND app_name!="launcher"
-    | stats max(_time) AS last_epoch, count AS views, dc(user) AS users by app_name""",
+    _KO_APP_HITS,
     _KO_USAGE + ' where kind="app"\n    ' + _KO_SINCE
     + "\n    | stats max(last_epoch) AS last_epoch, sum(views) AS views, dc(users) AS users by app_name",
 )])
@@ -3995,7 +3893,7 @@ CACHES = {
                   cache_producer("heartbeat", heartbeat_learned_stats() + "\n| table " + ", ".join(HEARTBEAT_STATS_FIELDS)),
                   "2 * * * *", "-7d@h", "now"),
     "host_season": ("Host same-hour volume",
-                    cache_producer("host_season", host_season_core() + HOST_SEASON_VIEW),
+                    cache_producer("host_season", season_core("host") + HOST_SEASON_VIEW),
                     "4 * * * *", "-8d@h", "@h"),
     "index_season": ("Index same-hour volume", cache_producer("index_season", Q_INDEX_SEASON),
                      "5 * * * *", "-8d@h", "@h"),
@@ -4145,6 +4043,7 @@ def emit_catalog() -> None:
         "topo_focus_trend": entry(Q_TOPO_FOCUS_TREND, "-25h@m", "@m", ["tok_topo_environment", "tok_topo_ingest", "tok_topo_family", "tok_topo_endpoint", "tok_topo_index"], count=200, timeout=120),
         "heal_runs": entry(Q_HEAL_RUNS, "-24h", "now", ["tok_heal_window"], count=5000, timeout=120),
         "ko_app_names": entry(Q_KO_APP_NAMES, "-1m", "now", count=500, timeout=60),
+        "ko_required": entry("| inputlookup exec_health_ko_required | table match, pattern, reason", "0", "now", count=500, timeout=30),
         "ko_dashboards": entry(Q_KO_DASHBOARDS, "-30d", "now", ["tok_ko_window"], count=4000, timeout=150,
                                cache=cache_spec("ko_usage", Q_KO_DASHBOARDS_CACHED, 7800, "tok_ko_window")),
         "ko_apps": entry(Q_KO_APPS, "-30d", "now", ["tok_ko_window"], count=500, timeout=120,

@@ -31,13 +31,7 @@
     return PALETTE[hash % PALETTE.length];
   }
 
-  function compact(value) {
-    var n = Number(value) || 0;
-    if (n >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
-    if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-    if (n >= 1e4) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
-    return Math.round(n).toLocaleString();
-  }
+  var compact = Charts.compact;
 
   function clamp(value, low, high) { return Math.max(low, Math.min(high, value)); }
 
@@ -103,17 +97,14 @@ function share(values) {
     rows.forEach(function (row) {
       var ev = Number(row.events) || 0;
       if (ev <= 0) return;
-      var site = row.environment || 'unknown';
-      var host = row.data_source || 'unknown';
-      var family = row.family || 'unknown';
-      var st = row.endpoint || 'unknown';
-      var siteGroup = groupOf(0, site);
-      var famGroup = groupOf(2, family);
+      var f = Charts.topoFields(row);
+      var siteGroup = groupOf(0, f.site);
+      var famGroup = groupOf(2, f.family);
       var path = [
-        leafOf(0, site + '\u0001' + host, host, siteGroup),
-        leafOf(1, row.ingest_method || 'Other', row.ingest_method || 'Other', null),
-        leafOf(2, family + '\u0001' + st, st, famGroup),
-        leafOf(3, row.splunk_index || 'unknown', row.splunk_index || 'unknown', null)
+        leafOf(0, f.site + '\u0001' + f.host, f.host, siteGroup),
+        leafOf(1, f.ingest_method, f.ingest_method, null),
+        leafOf(2, f.family + '\u0001' + f.endpoint, f.endpoint, famGroup),
+        leafOf(3, f.splunk_index, f.splunk_index, null)
       ];
       path.forEach(function (leaf) {
         leaf.ev += ev;
@@ -804,15 +795,9 @@ function share(values) {
     function rowsFor(desc) {
       if (!desc) return allRows;
       return allRows.filter(function (row) {
-        if (desc.col === 'site') return (row.environment || 'unknown') === desc.name;
-        if (desc.col === 'host') return (row.data_source || 'unknown') === desc.name;
-        if (desc.col === 'ingest_method') return (row.ingest_method || 'Other') === desc.name;
-        if (desc.col === 'family') return (row.family || 'unknown') === desc.name;
-        if (desc.col === 'endpoint') {
-          return (row.endpoint || 'unknown') === desc.name && (!desc.family || (row.family || 'unknown') === desc.family);
-        }
-        if (desc.col === 'splunk_index') return (row.splunk_index || 'unknown') === desc.name;
-        return true;
+        var f = Charts.topoFields(row);
+        if (desc.col === 'endpoint') return f.endpoint === desc.name && (!desc.family || f.family === desc.family);
+        return !(desc.col in f) || f[desc.col] === desc.name;
       });
     }
     var LOOKING = { site: 'site', host: 'host', ingest_method: 'ingestion path', family: 'sourcetype family', endpoint: 'sourcetype', splunk_index: 'index' };

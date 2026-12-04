@@ -226,6 +226,69 @@ GUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 SECRET_LINE_RE = re.compile(r"(token|password|pass4SymmKey|sslPassword|api_key)\s*=\s*([^@\s]+)", re.I)
 
 
+KO_REQUIRED_COLUMNS = ["match", "pattern", "reason"]
+KO_REQUIRED_PATTERN = re.compile(r"^[a-z0-9_.\-]{2,64}$")
+
+
+def check_lookup_duplicates() -> None:
+    """No shipped lookup carries the same row twice."""
+    for path in sorted((ROOT / "lookups").glob("*.csv")):
+        with path.open(newline="", encoding="utf-8") as fh:
+            rows = [tuple(row) for row in csv.reader(fh)][1:]
+        for row in sorted({row for row in rows if rows.count(row) > 1}):
+            err(path.name, f"duplicate row {','.join(row)[:80]}")
+
+
+def check_ko_required() -> None:
+    """Required-app rules shared by bin/healthdash.py and appserver/static/health.js."""
+    where = "exec_health_ko_required.csv"
+    path = ROOT / "lookups" / where
+    if not path.is_file():
+        err(where, "missing")
+        return
+    with path.open(newline="", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        rows = list(reader)
+        if reader.fieldnames != KO_REQUIRED_COLUMNS:
+            err(where, f"columns must be {KO_REQUIRED_COLUMNS}")
+            return
+    seen = set()
+    for row in rows:
+        kind, pattern = row["match"], row["pattern"]
+        if kind not in ("exact", "prefix", "contains"):
+            err(where, f"{pattern}: match must be exact, prefix, or contains")
+        if not KO_REQUIRED_PATTERN.match(pattern):
+            err(where, f"{pattern!r}: pattern must be lowercase letters, digits, _ . or -")
+        if pattern in seen:
+            err(where, f"{pattern} is listed more than once")
+        seen.add(pattern)
+    prefixes = [row["pattern"] for row in rows if row["match"] == "prefix"]
+    for row in rows:
+        if row["match"] != "prefix" and any(row["pattern"].startswith(p) for p in prefixes):
+            err(where, f"{row['pattern']} is already covered by a prefix rule")
+    contains = [row["pattern"] for row in rows if row["match"] == "contains"]
+    for row in rows:
+        if any(c != row["pattern"] and c in row["pattern"] for c in contains):
+            err(where, f"{row['pattern']} is already covered by a contains rule")
+    for source in (ROOT / "bin" / "healthdash.py", ROOT / "appserver" / "static" / "health.js"):
+        text = source.read_text(encoding="utf-8")
+        for needle in ("enterprisesecurity", "splunk_ta_", "missioncontrol"):
+            if needle in text:
+                err(source.name, f"hard-codes required-app rule {needle}; use {where}")
+
+
+def check_shared_constants() -> None:
+    """Cloud allows only two scripts, so constants both use are copied and must agree."""
+    found = {}
+    for script in ("healthdash.py", "derekaiping.py"):
+        text = (ROOT / "bin" / script).read_text(encoding="utf-8")
+        found[script] = {name: value for name, value in re.findall(r'^(APP|CRED_REALM|CRED_NAME) = "([^"]*)"$', text, re.M)}
+    for name in ("APP", "CRED_REALM", "CRED_NAME"):
+        values = {script: consts.get(name) for script, consts in found.items()}
+        if None in values.values() or len(set(values.values())) != 1:
+            err("bin", f"{name} must be defined once and match in both scripts: {values}")
+
+
 def check_config_samples() -> None:
     """Every playbook has one sample, and samples carry placeholders, never secrets."""
     where = "dq_agent_config_samples.csv"
@@ -786,6 +849,9 @@ def main() -> int:
     check_commands_conf()
     check_collections()
     check_config_samples()
+    check_lookup_duplicates()
+    check_ko_required()
+    check_shared_constants()
     check_html_backend()
     check_meta()
     check_manifest(app_conf)

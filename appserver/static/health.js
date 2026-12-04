@@ -516,23 +516,11 @@ var Health = (function () {
     return { fill: fill, filter: filter, selected: selected, label: label, setAll: setAll, only: only };
   }
 
+  // Required-app rules come from lookups/exec_health_ko_required.csv, the same file
+  // bin/healthdash.py checks before any disable.
   var KO_KEEP_KEY = 'exec_health_ko_keep';
-  var KO_ADDON = /^(ta-|sa-|da-|splunk_ta_|splunk_sa_|splunk_da_)/i;
-  var KO_EXACT = {
-    search: 1, launcher: 1, learned: 1, splunk_exec_health: 1,
-    introspection_generator: 1, splunk_httpinput: 1, splunk_instrumentation: 1,
-    splunk_monitoring_console: 1
-  };
-  var KO_NEEDLE = [
-    'enterprisesecurity', 'ess_content', 'splunk_sa_cim', 'scientific_python',
-    'splunk_ml_toolkit', 'itsi', 'itoa', 'escu', 'soar', 'phantom', 'uba',
-    'splunk_app_for_', 'db_connect', 'splunk_app_stream', 'splunk_app_aws',
-    'splunk_app_microsoft', 'splunk_app_okta', 'missioncontrol',
-    'splunk_security_essentials', 'splunk_rapid_diag', 'python_upgrade',
-    'metrics_workspace', 'secure_gateway', 'splunk_assist', 'dashboard_studio',
-    'datasets_addon', 'splunk_archiver', '100-whisper', 'splunk_observability',
-    'appinspect', 'splunk_appserver'
-  ];
+  var koRules = { exact: {}, prefix: [], contains: [] };
+  var koRulesLoad = null;
   var koKeep = {};
   try {
     var storedKeep = JSON.parse(window.localStorage.getItem(KO_KEEP_KEY) || '{}');
@@ -545,13 +533,38 @@ var Health = (function () {
     } catch (err) {}
   }
 
+  function koLoadRules() {
+    if (!koRulesLoad) {
+      koRulesLoad = query('ko_required').then(function (rows) {
+        var next = { exact: {}, prefix: [], contains: [] };
+        (rows || []).forEach(function (row) {
+          var kind = String(row.match || '').toLowerCase();
+          var pattern = String(row.pattern || '').toLowerCase();
+          if (!pattern) return;
+          if (kind === 'exact') next.exact[pattern] = 1;
+          else if (kind === 'prefix') next.prefix.push(pattern);
+          else if (kind === 'contains') next.contains.push(pattern);
+        });
+        koRules = next;
+        return koRules;
+      }, function () {
+        koRulesLoad = null;
+        return koRules;
+      });
+    }
+    return koRulesLoad;
+  }
+
   function koRuleRequired(app) {
     if (!app) return false;
-    if (KO_EXACT[app]) return true;
-    if (KO_ADDON.test(app)) return true;
     var lowered = String(app).toLowerCase();
-    for (var i = 0; i < KO_NEEDLE.length; i++) {
-      if (lowered.indexOf(KO_NEEDLE[i]) >= 0) return true;
+    if (koRules.exact[lowered]) return true;
+    var i;
+    for (i = 0; i < koRules.prefix.length; i++) {
+      if (lowered.indexOf(koRules.prefix[i]) === 0) return true;
+    }
+    for (i = 0; i < koRules.contains.length; i++) {
+      if (lowered.indexOf(koRules.contains[i]) >= 0) return true;
     }
     return false;
   }
@@ -591,5 +604,5 @@ var Health = (function () {
     return found;
   }
 
-  return { root: root, query: query, act: act, heal: heal, healRun: healRun, koDisable: koDisable, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
+  return { root: root, query: query, act: act, heal: heal, healRun: healRun, koDisable: koDisable, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koLoadRules: koLoadRules, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
 })();

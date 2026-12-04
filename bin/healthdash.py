@@ -32,6 +32,7 @@ Otherwise, or when the page asks with fresh=1, the live search runs as before.
 """
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import os
@@ -91,9 +92,9 @@ CRED_PATH = f"/servicesNS/nobody/{APP}/storage/passwords"
 # Self-heal settings. A scheduled slot counts as run if the scheduler logged a run
 # that started inside [slot - 2 min, slot + 5 min). A slot newer than the grace
 # period may still be running, so it is not yet missed.
-HEAL_APP = "splunk_exec_health"
 HEAL_PREFIX = "Exec Health - "
 HEAL_WINDOWS = {"1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
+HEAL_PARAMS = ("tok_heal_window", "tok_heal_confirm")
 HEAL_GRACE_SEC = 900
 HEAL_COVER_BEFORE = 120
 HEAL_COVER_AFTER = 300
@@ -106,40 +107,46 @@ CACHE_META = "exec_health_cache_meta"
 # Knowledge-object disable. Apps and views use Splunk's /disable or disabled=1.
 # Lookup CSV files have no disable action, so they are refused.
 KO_KINDS = frozenset({"dashboard", "app", "macro"})
-KO_PROTECTED_APPS = frozenset({
-    "splunk_exec_health", "search", "launcher", "learned", "introspection_generator",
-    "splunk_httpinput", "splunk_instrumentation", "splunk_monitoring_console",
-})
+KO_PARAMS = ("tok_ko_kind", "tok_ko_app", "tok_ko_name", "tok_ko_owner", "tok_ko_confirm")
 KO_PROTECTED_VIEWS = frozenset({
-    ("splunk_exec_health", "knowledge_objects"),
-    ("splunk_exec_health", "executive_overview"),
+    (APP, "knowledge_objects"),
+    (APP, "executive_overview"),
 })
-KO_ADDON_PREFIXES = (
-    "ta-", "sa-", "da-", "splunk_ta_", "splunk_sa_", "splunk_da_",
-)
-KO_PREMIUM_NEEDLES = (
-    "enterprisesecurity", "ess_content", "splunk_sa_cim", "scientific_python",
-    "splunk_ml_toolkit", "itsi", "itoa", "escu", "soar", "phantom", "uba",
-    "splunk_app_for_", "db_connect", "splunk_app_stream", "splunk_app_aws",
-    "splunk_app_microsoft", "splunk_app_okta", "missioncontrol",
-    "splunk_security_essentials", "splunk_rapid_diag", "python_upgrade",
-    "metrics_workspace", "secure_gateway", "splunk_assist", "splunk_instrumentation",
-    "splunk_httpinput", "monitoring_console", "introspection", "dashboard_studio",
-    "datasets_addon", "splunk_archiver", "100-whisper", "splunk_observability",
-    "appinspect", "splunk_appserver", "splunk_secure_gateway",
-)
+# Required TAs, add-ons, platform and premium apps. The Knowledge objects page reads
+# the same lookup (catalog search ko_required), so the page and this check agree.
+KO_REQUIRED_CSV = os.path.join(os.path.dirname(__file__), "..", "lookups", "exec_health_ko_required.csv")
+KO_MATCHES = ("exact", "prefix", "contains")
+_ko_rules_cache: dict = {}
+
+
+def _ko_rules() -> dict:
+    """Rules from KO_REQUIRED_CSV, reread when the file changes. Raises OSError if missing."""
+    mtime = os.path.getmtime(KO_REQUIRED_CSV)
+    if _ko_rules_cache.get("mtime") != mtime:
+        rules = {kind: set() for kind in KO_MATCHES}
+        with open(KO_REQUIRED_CSV, encoding="utf-8", newline="") as fh:
+            for row in csv.DictReader(fh):
+                kind = (row.get("match") or "").strip().lower()
+                pattern = (row.get("pattern") or "").strip().lower()
+                if kind in rules and pattern:
+                    rules[kind].add(pattern)
+        _ko_rules_cache.update(mtime=mtime, rules=rules)
+    return _ko_rules_cache["rules"]
 
 
 def _ko_system_app(name: str) -> bool:
     """True when this folder is a TA, SA/DA, platform app, or Splunk premium product."""
     if not name or name == "none":
         return False
-    if name in KO_PROTECTED_APPS:
-        return True
     lowered = name.lower()
-    if lowered.startswith(KO_ADDON_PREFIXES):
+    if lowered == APP:
         return True
-    return any(needle in lowered for needle in KO_PREMIUM_NEEDLES)
+    rules = _ko_rules()
+    return (
+        lowered in rules["exact"]
+        or lowered.startswith(tuple(rules["prefix"]))
+        or any(needle in lowered for needle in rules["contains"])
+    )
 
 
 class SearchFailed(Exception):
@@ -243,6 +250,19 @@ def _catalog() -> dict:
     path = os.path.join(os.path.dirname(__file__), "..", "default", "health_queries.json")
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def _checked(names, supplied: dict) -> dict:
+    """Each named browser value, or its default, after its PARAMS regex check."""
+    values = {}
+    for name in names:
+        pattern, default = PARAMS[name]
+        raw = supplied.get(name, "")
+        value = default if raw == "" or raw is None else str(raw)
+        if not re.fullmatch(pattern, value):
+            raise ValueError(f"rejected {name}")
+        values[name] = value
+    return values
 
 
 def _clean_key(params: dict) -> str:
@@ -391,17 +411,10 @@ class HealthDashHandler(PersistentServerConnectionApplication):
     def _fill(self, spec: dict, supplied: dict) -> dict:
         if spec["name"] in ("save_config", "conn_test"):
             _latch(supplied)
-        values = {}
         for name in spec["params"]:
             if name in SECRET_PARAMS:
                 raise ValueError(f"{name} may not be placed into a search")
-            pattern, default = PARAMS[name]
-            raw = supplied.get(name, "")
-            value = default if raw == "" or raw is None else str(raw)
-            if not re.fullmatch(pattern, value):
-                raise ValueError(f"rejected {name}")
-            values[name] = value
-        return values
+        return _checked(spec["params"], supplied)
 
     def _run(self, session_key: str, user: str, name: str, supplied: dict, write: bool) -> dict:
         spec = self.catalog.get(name)
@@ -438,7 +451,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
             return None
         try:
             response, content = rest.simpleRequest(
-                f"/servicesNS/nobody/{HEAL_APP}/storage/collections/data/{CACHE_META}/{dataset}",
+                f"/servicesNS/nobody/{APP}/storage/collections/data/{CACHE_META}/{dataset}",
                 sessionKey=session_key, getargs={"output_mode": "json"}, raiseAllErrors=False,
             )
             if int(getattr(response, "status", 0) or 0) != 200:
@@ -524,22 +537,11 @@ class HealthDashHandler(PersistentServerConnectionApplication):
 
     # -- self-heal -----------------------------------------------------------
 
-    def _heal_values(self, supplied: dict) -> dict:
-        values = {}
-        for name in ("tok_heal_window", "tok_heal_confirm"):
-            pattern, default = PARAMS[name]
-            raw = supplied.get(name, "")
-            value = default if raw == "" or raw is None else str(raw)
-            if not re.fullmatch(pattern, value):
-                raise ValueError(f"rejected {name}")
-            values[name] = value
-        return values
-
     def _saved_searches(self, session_key: str) -> dict:
         """The app's shipped Exec Health searches that exist, keyed by name."""
         try:
             response, content = rest.simpleRequest(
-                f"/servicesNS/-/{HEAL_APP}/saved/searches",
+                f"/servicesNS/-/{APP}/saved/searches",
                 sessionKey=session_key,
                 getargs={"count": "0", "output_mode": "json"},
                 raiseAllErrors=False,
@@ -661,7 +663,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         return content
 
     def _heal_saved_path(self, item: dict) -> str:
-        return (f"/servicesNS/{quote(item['owner'], safe='')}/{HEAL_APP}"
+        return (f"/servicesNS/{quote(item['owner'], safe='')}/{APP}"
                 f"/saved/searches/{quote(item['search'], safe='')}")
 
     def _heal_apply_rows(self, session_key: str, user: str, window_key: str) -> list:
@@ -707,7 +709,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
 
     def _heal_plan_response(self, session_key: str, user: str, supplied: dict) -> dict:
         try:
-            values = self._heal_values(supplied if isinstance(supplied, dict) else {})
+            values = _checked(HEAL_PARAMS, supplied if isinstance(supplied, dict) else {})
         except ValueError:
             return self._render({"success": False, "error": "Choose a look-back of 1h, 6h or 24h"}, 400)
         try:
@@ -718,7 +720,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
 
     def _heal_apply_response(self, session_key: str, user: str, params: dict) -> dict:
         try:
-            values = self._heal_values(params if isinstance(params, dict) else {})
+            values = _checked(HEAL_PARAMS, params if isinstance(params, dict) else {})
         except ValueError:
             return self._render({"success": False, "error": "Choose a look-back of 1h, 6h or 24h"}, 400)
         if values["tok_heal_confirm"] != "yes":
@@ -731,17 +733,6 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         logger.info("heal apply window=%s by=%s: %s", window_key, user,
                     "; ".join("%s=%s" % (r["search"], r["status"]) for r in rows))
         return self._render({"success": True, "rows": rows})
-
-    def _ko_values(self, supplied: dict) -> dict:
-        values = {}
-        for name in ("tok_ko_kind", "tok_ko_app", "tok_ko_name", "tok_ko_owner", "tok_ko_confirm"):
-            pattern, default = PARAMS[name]
-            raw = supplied.get(name, "")
-            value = default if raw == "" or raw is None else str(raw)
-            if not re.fullmatch(pattern, value):
-                raise ValueError(f"rejected {name}")
-            values[name] = value
-        return values
 
     def _get_json(self, session_key: str, path: str) -> dict:
         try:
@@ -775,7 +766,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
 
     def _ko_disable_response(self, session_key: str, user: str, params: dict) -> dict:
         try:
-            values = self._ko_values(params if isinstance(params, dict) else {})
+            values = _checked(KO_PARAMS, params if isinstance(params, dict) else {})
         except ValueError:
             return self._render({"success": False, "error": "That object cannot be disabled from this page"}, 400)
         if values["tok_ko_confirm"] != "yes":
@@ -787,7 +778,14 @@ class HealthDashHandler(PersistentServerConnectionApplication):
             return self._render({"success": False, "error": "Lookup files cannot be disabled. Pick a dashboard, app, or macro."}, 400)
         if kind == "app":
             app = name
-        if _ko_system_app(name if kind == "app" else app):
+        try:
+            required = _ko_system_app(app)
+        except OSError:
+            return self._render({
+                "success": False,
+                "error": "lookups/exec_health_ko_required.csv is missing, so nothing is disabled",
+            }, 500)
+        if required:
             return self._render({
                 "success": False,
                 "error": "That object is part of a Technology Add-on, supporting add-on, or Splunk premium app and stays on",

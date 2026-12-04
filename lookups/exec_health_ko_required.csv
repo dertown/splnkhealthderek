@@ -1,0 +1,45 @@
+match,pattern,reason
+exact,splunk_exec_health,This app
+exact,search,Splunk Search app
+exact,launcher,Splunk Home
+exact,learned,Splunk platform
+exact,splunk_httpinput,HTTP Event Collector
+exact,splunk_instrumentation,Splunk platform
+prefix,ta-,Technology Add-on
+prefix,sa-,Supporting add-on
+prefix,da-,Domain add-on
+prefix,splunk_ta_,Technology Add-on
+prefix,splunk_sa_,Supporting add-on (includes CIM)
+prefix,splunk_da_,Domain add-on
+contains,enterprisesecurity,Enterprise Security
+contains,ess_content,Enterprise Security content
+contains,missioncontrol,Enterprise Security Mission Control
+contains,escu,ES Content Update
+contains,itsi,IT Service Intelligence
+contains,itoa,IT Service Intelligence
+contains,soar,SOAR
+contains,phantom,SOAR
+contains,uba,User Behavior Analytics
+contains,splunk_security_essentials,Security Essentials
+contains,splunk_ml_toolkit,Machine Learning Toolkit
+contains,scientific_python,Machine Learning Toolkit
+contains,db_connect,DB Connect
+contains,splunk_app_for_,Splunk premium or vendor app
+contains,splunk_app_stream,Splunk Stream
+contains,splunk_app_aws,Splunk App for AWS
+contains,splunk_app_microsoft,Splunk App for Microsoft
+contains,splunk_app_okta,Splunk App for Okta
+contains,splunk_observability,Splunk Observability
+contains,secure_gateway,Secure Gateway
+contains,splunk_assist,Splunk Assist
+contains,splunk_rapid_diag,Rapid Diag
+contains,python_upgrade,Python upgrade readiness
+contains,metrics_workspace,Metrics Workspace
+contains,dashboard_studio,Dashboard Studio
+contains,datasets_addon,Datasets add-on
+contains,splunk_archiver,Splunk archiver
+contains,100-whisper,Splunk platform
+contains,appinspect,AppInspect
+contains,splunk_appserver,Splunk platform
+contains,introspection,Splunk platform
+contains,monitoring_console,Monitoring Console
