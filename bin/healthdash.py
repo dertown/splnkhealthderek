@@ -463,6 +463,8 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         now = time.time()
         if not 0 <= now - cached_at <= float(cache.get("max_age", 0)):
             return None
+        if str(record.get("app_version", "")) != str(cache.get("app_version", "")):
+            return None  # written by another app version: its rows used older logic
         param = cache.get("cover_param")
         if param:
             pattern, default = PARAMS[param]

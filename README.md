@@ -58,12 +58,13 @@ Each host and sourcetype takes the first rung that has evidence. Empty `_ds*` in
 | --- | --- | --- |
 | 1 | NetFlow / IPFIX, SC4S, Edge Processor | Sourcetype |
 | 2 | Syslog | Source is a UDP listener, or a syslog sourcetype that is not a file and has no forwarder evidence |
-| 3 | HEC | `httpevent` or cloud sourcetype, or source starting `http:` |
-| 4 | HF, UF (confirmed) | `metrics.log` `tcpin_connections` handshake (`fwdType`), matched on `hostname`, `sourceHost`, or `sourceIp` |
-| 5 | UF (confirmed) | Deployment server client: `_dsclient`, `_dsappevent`, or `_dsphonehome` |
-| 6 | Local input | File or agent source on a host whose `_internal` shows Splunk-Enterprise-only logs (web, KV store, scheduler, license) |
-| 7 | UF (inferred) | File or agent source (`/var/...`, `WinEventLog`, `Perfmon`, `journald`, `*nix` scripts) with no handshake and no deployment-server record |
-| 8 | Other TCP, Other | Anything left |
+| 3 | HEC | `httpevent` or `kube:container` sourcetype, or source starting `http:<token>` or naming a Firehose stream |
+| 4 | API / modular input | Source of the form `<input>://<stanza>` (for example `rest://`, `okta_identity_cloud://`, `dbmon-tail://`, `s3://`) or an `https://` URL, or a known SaaS or cloud product (Microsoft 365, Azure, AWS, Google Cloud, Okta, CrowdStrike, GitHub, ServiceNow, and similar) whose source is not a file. This is judged per event, so a heavy forwarder that only runs the input is not mistaken for the path |
+| 5 | HF, UF (confirmed) | `metrics.log` `tcpin_connections` handshake (`fwdType`), matched on `hostname`, `sourceHost`, or `sourceIp` |
+| 6 | UF (confirmed) | Deployment server client: `_dsclient`, `_dsappevent`, or `_dsphonehome` |
+| 7 | Local input | File or agent source on a host whose `_internal` shows Splunk-Enterprise-only logs (web, KV store, scheduler, license) |
+| 8 | UF (inferred) | File or agent source (`/var/...`, `WinEventLog`, `Perfmon`, `journald`, `*nix` scripts) with no handshake and no deployment-server record |
+| 9 | Other TCP, Other | Anything left |
 
 Confirmed paths come from a forwarder or deployment server naming the host. Inferred paths are a best guess from what the data looks like, and are labelled that way on the map. A syslog-named sourcetype on a file is never counted as network syslog.
 
@@ -72,8 +73,8 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.99.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.99.spl)** — 1.7.99
-- **[splunk_exec_health-1.7.98.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.98.spl)** — previous
+- **[splunk_exec_health-1.7.100.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.100.spl)** — 1.7.100
+- **[splunk_exec_health-1.7.99.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.99.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -85,7 +86,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.99.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.100.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -236,6 +237,8 @@ Edge tiles use `mstats rate_sum` against the Edge Processor counters in `_metric
 
 The heaviest panels are answered from KV Store instead of rerunning their search on every page load. Each one has a scheduled **Exec Health Cache - …** search that runs the same SPL as the live panel, writes the rows to its own `exec_health_cache_*` collection, and records when it ran in `exec_health_cache_meta`. When a page asks for that panel, the REST handler reads the record (one KV Store REST call, no search) and, if the cache is fresh, runs a short `inputlookup` instead.
 
+Each cache record carries the app version that wrote it. After an upgrade, panels ignore caches from the older version and run live until the next scheduled run refills them, so a change in classification logic never shows old rows.
+
 | Cache search | Panels | Runs | Used while younger than |
 | --- | --- | --- | --- |
 | Executive status by area | Executive status by area, overall health | every 5 min | 15 min |
@@ -270,5 +273,5 @@ bash tools/package.sh
 `tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` as the only Python, and no `local/`. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.99.spl --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.100.spl --included-tags private_app
 ```

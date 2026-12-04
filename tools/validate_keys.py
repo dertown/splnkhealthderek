@@ -776,6 +776,21 @@ def check_nav() -> None:
             warn("nav/default.xml", f"view {view.stem!r} is not in the nav")
 
 
+def check_cache_version(app_conf: dict, saved: dict) -> None:
+    """Caches carry the app version, so an upgrade discards rows built with older logic."""
+    import json as _json
+    version = app_conf.get("launcher", {}).get("version")
+    catalog = _json.loads((DEFAULT / "health_queries.json").read_text(encoding="utf-8"))
+    for name, spec in catalog.items():
+        cache = spec.get("cache") if isinstance(spec, dict) else None
+        if cache and cache.get("app_version") != version:
+            err("health_queries.json", f"{name} cache app_version {cache.get('app_version')!r} must be {version!r}")
+    for stanza, keys in saved.items():
+        search = keys.get("search", "")
+        if "exec_health_cache_meta" in search and f'app_version="{version}"' not in search:
+            err(f"savedsearches.conf [{stanza}]", "cache meta record must carry app_version")
+
+
 def check_html_backend() -> None:
     """The HTML pages only run named searches, and every value they send is checked."""
     import json as _json
@@ -853,6 +868,7 @@ def main() -> int:
     check_ko_required()
     check_shared_constants()
     check_html_backend()
+    check_cache_version(app_conf, saved)
     check_meta()
     check_manifest(app_conf)
     check_nav()

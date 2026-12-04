@@ -12,7 +12,7 @@
     { title: 'FAMILY → SOURCETYPE', group: 'family', leaf: 'endpoint' },
     { title: 'INDEX', leaf: 'splunk_index' }
   ];
-  var METHOD_ORDER = ['UF', 'UF (inferred)', 'HF', 'Local input', 'HEC', 'SC4S', 'Edge Processor', 'Syslog', 'NetFlow / IPFIX', 'Other TCP', 'Other'];
+  var METHOD_ORDER = ['UF', 'UF (inferred)', 'HF', 'Local input', 'HEC', 'API / modular input', 'SC4S', 'Edge Processor', 'Syslog', 'NetFlow / IPFIX', 'Other TCP', 'Other'];
   var PALETTE = ['#3dd6c6', '#4c8dff', '#7c5cff', '#3fb950', '#d29922', '#f778ba', '#79c0ff', '#ff7b72', '#a5d6ff', '#e3b341'];
   var NODE_W = 10;
   var MIN_H = 3;

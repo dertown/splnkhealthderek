@@ -848,7 +848,7 @@ Q_TOPO_ENRICH = r"""
     1=1, os_class)
 | eval net_label=coalesce(net_label, metrics_net)
 | eval ingest_path=case(
-    match(sourcetype, "(?i)httpevent|^aws:|^azure:|^gcp:|^google:|kube:container") OR match(source, "^http:"), "HEC / API / cloud",
+    match(sourcetype, "(?i)httpevent|^aws:|^azure:|^gcp:|^google:|kube:container") OR match(source, "^http:[^/]"), "HEC / API / cloud",
     match(sourcetype, "(?i)edge.?processor|ingest.?processor"), "Edge / Ingest Processor",
     match(sourcetype, "(?i)sc4s"), "SC4S",
     forwarder_class="HF", "HF",
@@ -902,19 +902,6 @@ Q_TOPO_CLASSIFY = r"""
     host_os="Windows" OR os_class="Windows", "Windows",
     host_os="Linux" OR os_class="Linux", "Linux",
     1=1, "Other")
-| eval file_src=if(match(source, "^(/|[A-Za-z]:\\\\|(Xml)?WinEventLog|Perfmon|WinHostMon|WinRegistry|MonitorNoHandle|journald:|(ps|df|top|vmstat|iostat|lsof|netstat|who|last|lastlog|cpu|protocol|interfaces|openPorts|package|time|hardware|uptime)$)"), 1, 0)
-| eval ingest_method=case(
-    match(sourcetype, "(?i)netflow|ipfix"), "NetFlow / IPFIX",
-    match(sourcetype, "(?i)sc4s") OR ingest_path="SC4S", "SC4S",
-    match(coalesce(net_label, ""), "^UDP:") OR (match(sourcetype, "(?i)syslog") AND file_src=0 AND isnull(forwarder_class) AND agent_seen=0), "Syslog",
-    ingest_path="Edge / Ingest Processor", "Edge Processor",
-    match(sourcetype, "(?i)httpevent") OR ingest_path="HEC / API / cloud", "HEC",
-    forwarder_class="HF" OR ingest_path="HF", "HF",
-    forwarder_class="UF" OR ingest_path="Windows UF" OR ingest_path="Linux UF", "UF",
-    file_src=1 AND full_instance=1, "Local input",
-    file_src=1, "UF (inferred)",
-    match(coalesce(net_label, ""), "^TCP:"), "Other TCP",
-    1=1, "Other")
 | eval endpoint=case(
     match(sourcetype, "(?i)o365|office365|office.365|ms:o365|m365:|exchange:online|sharepoint") OR match(source, "(?i)o365|office365"), "Microsoft 365",
     match(sourcetype, "(?i)azure:|mscs:azure") OR match(source, "(?i)azure"), "Azure",
@@ -948,6 +935,22 @@ Q_TOPO_CLASSIFY = r"""
     match(sourcetype, "(?i)syslog|sc4s"), "Syslog",
     1=1, coalesce(sourcetype, host, "unknown"))
 | eval endpoint=substr(endpoint, 1, 80)
+| eval file_src=if(match(source, "^(/|[A-Za-z]:\\\\|(Xml)?WinEventLog|Perfmon|WinHostMon|WinRegistry|MonitorNoHandle|journald:|(ps|df|top|vmstat|iostat|lsof|netstat|who|last|lastlog|cpu|protocol|interfaces|openPorts|package|time|hardware|uptime)$)"), 1, 0)
+| eval api_src=if(match(source, "^[A-Za-z][A-Za-z0-9_.+-]*://") AND NOT match(source, "(?i)^(file|monitor|tcp|udp|splunktcp|splunktcps|journald|script|fifo|batch|tail|WinEventLog|perfmon|admon|MonitorNoHandle)://"), 1, 0)
+| eval api_prod=if(file_src=0 AND match(endpoint, "^(Microsoft 365|Azure|AWS|Google Cloud|Okta|Proofpoint|Salesforce|Cisco Duo|CrowdStrike|SentinelOne|Carbon Black|GitHub|Zoom|Box|Slack|ServiceNow|Workday|Cloudflare|Akamai)$"), 1, 0)
+| eval ingest_method=case(
+    match(sourcetype, "(?i)netflow|ipfix"), "NetFlow / IPFIX",
+    match(sourcetype, "(?i)sc4s") OR ingest_path="SC4S", "SC4S",
+    (match(coalesce(net_label, ""), "^UDP:") AND (isnotnull(net_proto) OR (file_src=0 AND isnull(forwarder_class)))) OR (match(sourcetype, "(?i)syslog") AND file_src=0 AND isnull(forwarder_class) AND agent_seen=0), "Syslog",
+    ingest_path="Edge / Ingest Processor", "Edge Processor",
+    match(sourcetype, "(?i)httpevent|kube:container") OR match(source, "(?i)^http:[^/]|firehose"), "HEC",
+    api_src=1 OR api_prod=1, "API / modular input",
+    forwarder_class="HF" OR ingest_path="HF", "HF",
+    forwarder_class="UF" OR ingest_path="Windows UF" OR ingest_path="Linux UF", "UF",
+    file_src=1 AND full_instance=1, "Local input",
+    file_src=1, "UF (inferred)",
+    match(coalesce(net_label, ""), "^TCP:"), "Other TCP",
+    1=1, "Other")
 | eval endpoint_kind=if(endpoint==sourcetype OR endpoint==host, "sourcetype", "product")
 | eval family=case(endpoint_kind="product", endpoint, match(sourcetype, "^[A-Za-z0-9]+[:_]"), replace(sourcetype, "[:_].*", ""), 1=1, coalesce(sourcetype, "unknown"))
 | eval family=substr(family, 1, 40)
@@ -3161,7 +3164,7 @@ def ai_provider_setup() -> dict:
     }
 
 
-APP_VERSION = "1.7.99"
+APP_VERSION = "1.7.100"
 APP_ID = "splunk_exec_health"
 APP_LABEL = "Splunk IQ"
 
@@ -3777,12 +3780,14 @@ search index=_internal sourcetype=scheduler savedsearch_name="Exec Health - *" e
 # panel and writes its rows to a KV Store collection, then records when it ran
 # in exec_health_cache_meta. The REST handler reads that record and, when the
 # cache is fresh, runs the cheap inputlookup reader instead of the live search.
-# A missing, stale, or failed cache always falls back to the live search.
+# A missing, stale, or failed cache always falls back to the live search. So does
+# a cache written by a different app version, so an upgrade never shows rows built
+# with the old logic.
 # KV Store field names cannot start with "_", so _x is stored as u_x.
 
 CACHE_SS_PREFIX = "Exec Health Cache - "
 CACHE_META = "exec_health_cache_meta"
-CACHE_META_FIELDS = ["_key", "dataset", "cached_at", "rows", "covered_from"]
+CACHE_META_FIELDS = ["_key", "dataset", "cached_at", "rows", "covered_from", "app_version"]
 
 
 def cache_collection(dataset: str) -> str:
@@ -3803,7 +3808,7 @@ def _stored(field: str) -> str:
 def _meta_write(dataset: str, stats: str = "stats count AS rows") -> str:
     return (
         f"\n| {stats}"
-        f'\n| eval _key="{dataset}", dataset="{dataset}", cached_at=now()'
+        f'\n| eval _key="{dataset}", dataset="{dataset}", cached_at=now(), app_version="{APP_VERSION}"'
         f"\n| outputlookup append=true key_field=_key {CACHE_META}"
     )
 
@@ -4007,7 +4012,8 @@ CACHE_COLLECTIONS.update({
 
 
 def cache_spec(dataset: str, spl: str, max_age: int, cover_param: str = "") -> dict:
-    spec = {"dataset": dataset, "spl": spl.strip(), "max_age": max_age, "earliest": "-24h", "latest": "now"}
+    spec = {"dataset": dataset, "spl": spl.strip(), "max_age": max_age, "earliest": "-24h", "latest": "now",
+            "app_version": APP_VERSION}
     if cover_param:
         spec["cover_param"] = cover_param
     return spec
