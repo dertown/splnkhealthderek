@@ -364,7 +364,7 @@ var Charts = (function () {
     var sources = rollup(rows, 'endpoint', view.sourceTotal);
     var indexes = rollup(rows, 'splunk_index', view.indexTotal);
     var methods = rollup(rows, 'ingest_method', view.methodTotal);
-    var methodOrder = ['UF', 'UF (inferred)', 'HF', 'Local input', 'HEC', 'API / modular input', 'SC4S', 'Edge Processor', 'Syslog', 'NetFlow / IPFIX', 'Other TCP', 'Other'];
+    var methodOrder = ['UF', 'UF (inferred)', 'HF', 'Local input', 'HEC', 'API / modular input', 'Scripted / modular input', 'Summary (stash)', 'SC4S', 'Edge Processor', 'Syslog', 'NetFlow / IPFIX', 'Other TCP', 'Other'];
     methods.sort(function (a, b) {
       var ia = methodOrder.indexOf(a.name); if (ia < 0) ia = 20;
       var ib = methodOrder.indexOf(b.name); if (ib < 0) ib = 20;

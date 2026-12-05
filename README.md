@@ -56,15 +56,17 @@ Each host and sourcetype takes the first rung that has evidence. Empty `_ds*` in
 
 | Order | Ingestion path | Evidence |
 | --- | --- | --- |
-| 1 | NetFlow / IPFIX, SC4S, Edge Processor | Sourcetype |
-| 2 | Syslog | Source is a UDP listener, or a syslog sourcetype that is not a file and has no forwarder evidence |
-| 3 | HEC | `httpevent` or `kube:container` sourcetype, or source starting `http:<token>` or naming a Firehose stream |
-| 4 | API / modular input | Source of the form `<input>://<stanza>` (for example `rest://`, `okta_identity_cloud://`, `dbmon-tail://`, `s3://`) or an `https://` URL, or a known SaaS or cloud product (Microsoft 365, Azure, AWS, Google Cloud, Okta, CrowdStrike, GitHub, ServiceNow, and similar) whose source is not a file. This is judged per event, so a heavy forwarder that only runs the input is not mistaken for the path |
-| 5 | HF, UF (confirmed) | `metrics.log` `tcpin_connections` handshake (`fwdType`), matched on `hostname`, `sourceHost`, or `sourceIp` |
-| 6 | UF (confirmed) | Deployment server client: `_dsclient`, `_dsappevent`, or `_dsphonehome` |
-| 7 | Local input | File or agent source on a host whose `_internal` shows Splunk-Enterprise-only logs (web, KV store, scheduler, license) |
-| 8 | UF (inferred) | File or agent source (`/var/...`, `WinEventLog`, `Perfmon`, `journald`, `*nix` scripts) with no handshake and no deployment-server record |
-| 9 | Other TCP, Other | Anything left |
+| 1 | Summary (stash) | `stash` sourcetype: results written by summary indexing, not a data input |
+| 2 | NetFlow / IPFIX, SC4S, Edge Processor | Sourcetype |
+| 3 | Syslog | UDP listener source, or a syslog sourcetype that is not a file and has no forwarder evidence |
+| 4 | HEC | `httpevent` or `kube:container` sourcetype, or source starting `http:<token>` or naming a Firehose stream |
+| 5 | API / modular input | Source of the form `<input>://<stanza>` (for example `rest://`, `okta_identity_cloud://`, `dbmon-tail://`, `s3://`) or an `https://` URL, or a known SaaS or cloud product (Microsoft 365, Azure, AWS, Google Cloud, Okta, CrowdStrike, GitHub, ServiceNow, and similar) whose source is not a file |
+| 6 | Scripted / modular input | Sourcetype `script`, a source path under an app's `bin/` that the host runs, or a source that names an app or script the host runs (`splunkd` `ExecProcessor` launches, collected over 24 hours). The last is a name match and is a best guess |
+| 7 | HF, UF (confirmed) | `metrics.log` `tcpin_connections` handshake (`fwdType`), matched on `hostname`, `sourceHost`, or `sourceIp` |
+| 8 | UF (confirmed) | Deployment server client: `_dsclient`, `_dsappevent`, or `_dsphonehome` |
+| 9 | Local input | File or agent source on a host whose `_internal` shows Splunk-Enterprise-only logs (web, KV store, scheduler, license) |
+| 10 | UF (inferred) | File or agent source (`/var/...`, `WinEventLog`, `Perfmon`, `journald`, `*nix` scripts) with no handshake and no deployment-server record |
+| 11 | Other TCP, Other | Anything left |
 
 Confirmed paths come from a forwarder or deployment server naming the host. Inferred paths are a best guess from what the data looks like, and are labelled that way on the map. A syslog-named sourcetype on a file is never counted as network syslog.
 
@@ -73,8 +75,8 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.100.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.100.spl)** — 1.7.100
-- **[splunk_exec_health-1.7.99.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.99.spl)** — previous
+- **[splunk_exec_health-1.7.101.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.101.spl)** — 1.7.101
+- **[splunk_exec_health-1.7.100.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.100.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -86,7 +88,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.100.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.101.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -273,5 +275,5 @@ bash tools/package.sh
 `tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` as the only Python, and no `local/`. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.100.spl --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.101.spl --included-tags private_app
 ```

@@ -834,7 +834,16 @@ Q_TOPO_ENRICH = r"""
     | stats max(ds_win) as ds_win max(ds_lin) as ds_lin by host_key
     | eval ds_managed=1
 ]
-| eventstats latest(forwarder_class) as forwarder_class, latest(conn_os) as conn_os, latest(metrics_net) as metrics_net, max(agent_seen) as agent_seen, max(full_instance) as full_instance, max(ds_managed) as ds_managed, max(ds_win) as ds_win, max(ds_lin) as ds_lin by host_key
+| append [
+    search index=_internal sourcetype=splunkd component=ExecProcessor earliest=-24h
+    | rex "(?<script_path>/[^ ]+\.(?:py|sh|pl|ps1|bat|exe))"
+    | rex field=script_path "/apps/(?<script_app>[^/]+)/bin/(?<script_name>[^/]+)$"
+    | where isnotnull(script_app)
+    | eval host_key=if(match(host, "^[0-9.]+$"), host, lower(replace(host, "\..*$", "")))
+    | stats count as script_runs by host_key script_app script_name
+    | stats values(script_app) as script_apps values(script_name) as script_names by host_key
+]
+| eventstats latest(forwarder_class) as forwarder_class, latest(conn_os) as conn_os, latest(metrics_net) as metrics_net, values(script_apps) as script_apps, values(script_names) as script_names, max(agent_seen) as agent_seen, max(full_instance) as full_instance, max(ds_managed) as ds_managed, max(ds_win) as ds_win, max(ds_lin) as ds_lin by host_key
 | eval agent_seen=coalesce(agent_seen, 0), full_instance=coalesce(full_instance, 0), ds_managed=coalesce(ds_managed, 0)
 | eval forwarder_class=coalesce(forwarder_class, if(ds_managed=1, "UF", null()))
 | eventstats values(os_class) as os_classes by host
@@ -938,13 +947,19 @@ Q_TOPO_CLASSIFY = r"""
 | eval file_src=if(match(source, "^(/|[A-Za-z]:\\\\|(Xml)?WinEventLog|Perfmon|WinHostMon|WinRegistry|MonitorNoHandle|journald:|(ps|df|top|vmstat|iostat|lsof|netstat|who|last|lastlog|cpu|protocol|interfaces|openPorts|package|time|hardware|uptime)$)"), 1, 0)
 | eval api_src=if(match(source, "^[A-Za-z][A-Za-z0-9_.+-]*://") AND NOT match(source, "(?i)^(file|monitor|tcp|udp|splunktcp|splunktcps|journald|script|fifo|batch|tail|WinEventLog|perfmon|admon|MonitorNoHandle)://"), 1, 0)
 | eval api_prod=if(file_src=0 AND match(endpoint, "^(Microsoft 365|Azure|AWS|Google Cloud|Okta|Proofpoint|Salesforce|Cisco Duo|CrowdStrike|SentinelOne|Carbon Black|GitHub|Zoom|Box|Slack|ServiceNow|Workday|Cloudflare|Akamai)$"), 1, 0)
+| eval src_key=if(match(source, ":"), mvindex(split(source, ":"), 0), source)
+| eval src_app=if(match(source, "/apps/[^/]+/bin/"), replace(source, "^.*/apps/([^/]+)/bin/.*$", "\\1"), null())
+| eval script_hit=if(file_src=0 AND len(src_key)>=8 AND (isnotnull(mvfind(script_apps, "^".src_key."$")) OR isnotnull(mvfind(script_names, "(?i)".src_key))), 1, 0)
+| eval script_hit=if(isnotnull(src_app) AND isnotnull(mvfind(script_apps, "^".src_app."$")), 1, script_hit)
 | eval ingest_method=case(
+    match(sourcetype, "(?i)^stash$"), "Summary (stash)",
     match(sourcetype, "(?i)netflow|ipfix"), "NetFlow / IPFIX",
     match(sourcetype, "(?i)sc4s") OR ingest_path="SC4S", "SC4S",
     (match(coalesce(net_label, ""), "^UDP:") AND (isnotnull(net_proto) OR (file_src=0 AND isnull(forwarder_class)))) OR (match(sourcetype, "(?i)syslog") AND file_src=0 AND isnull(forwarder_class) AND agent_seen=0), "Syslog",
     ingest_path="Edge / Ingest Processor", "Edge Processor",
     match(sourcetype, "(?i)httpevent|kube:container") OR match(source, "(?i)^http:[^/]|firehose"), "HEC",
     api_src=1 OR api_prod=1, "API / modular input",
+    match(sourcetype, "^script$") OR script_hit=1, "Scripted / modular input",
     forwarder_class="HF" OR ingest_path="HF", "HF",
     forwarder_class="UF" OR ingest_path="Windows UF" OR ingest_path="Linux UF", "UF",
     file_src=1 AND full_instance=1, "Local input",
@@ -3164,7 +3179,7 @@ def ai_provider_setup() -> dict:
     }
 
 
-APP_VERSION = "1.7.100"
+APP_VERSION = "1.7.101"
 APP_ID = "splunk_exec_health"
 APP_LABEL = "Splunk IQ"
 
