@@ -37,13 +37,23 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 from urllib.parse import quote
 
 import splunk.rest as rest
 from splunk.persistconn.application import PersistentServerConnectionApplication
 
+# Splunk writes a persistent handler's stderr to splunkd.log. Without a handler of
+# its own, Python drops INFO records, so the audit lines for heal apply, knowledge-
+# object disable and every write search would never be logged.
 logger = logging.getLogger("healthdash")
+if not logger.handlers:
+    _log_handler = logging.StreamHandler(sys.stderr)
+    _log_handler.setFormatter(logging.Formatter("healthdash %(levelname)s %(message)s"))
+    logger.addHandler(_log_handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
 
 # Every value the browser supplies is checked against one of these before it is
 # placed into a search. The default is used when the browser omits it.
@@ -385,6 +395,10 @@ class HealthDashHandler(PersistentServerConnectionApplication):
             if method == "post" and path == "ko":
                 body = self._body(args)
                 return self._ko_disable_response(session_key, user, body.get("params") or {})
+        except ValueError as exc:
+            # A browser value failed its PARAMS check. The message names only the field.
+            logger.warning("healthdash request refused: %s", exc)
+            return self._render({"success": False, "error": "A value on the page was not accepted"}, 400)
         except Exception as exc:  # noqa: BLE001 - report a clean message, keep the detail in the log
             logger.warning("healthdash request failed: %s", exc)
             return self._render({"success": False, "error": "The search could not run"}, 500)
@@ -435,7 +449,11 @@ class HealthDashHandler(PersistentServerConnectionApplication):
             if rows is None:
                 rows = self._oneshot(session_key, user, name, spec, supplied)
         except SearchFailed as exc:
+            if write:
+                logger.warning("act %s by=%s failed: HTTP %s", name, user, exc.status)
             return self._render({"success": False, "error": str(exc)}, exc.status)
+        if write:
+            logger.info("act %s by=%s rows=%d", name, user, len(rows))
         body = {"success": True, "rows": rows}
         if cached_at is not None:
             body["cached_at"] = int(cached_at)

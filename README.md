@@ -73,8 +73,8 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.100.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.100.spl)** — 1.7.100
-- **[splunk_exec_health-1.7.99.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.99.spl)** — previous
+- **[splunk_exec_health-1.7.102.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.102.spl)** — 1.7.102
+- **[splunk_exec_health-1.7.100.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.100.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -86,7 +86,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.100.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.102.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -99,6 +99,30 @@ Grant the viewing role:
 - To save the AI provider key or use the AI provider: `list_storage_passwords` (sc_admin and admin have it). See [Optional AI provider](#optional-ai-provider).
 
 On Cloud, override `exec_health_idx` and `exec_health_sc4s_idx` if `index=*` is too broad for your workload limits.
+
+### Roles and capabilities
+
+Every page runs its searches as the signed-in user through the REST endpoint `/data/healthdash`, so Splunk's own index access and object permissions apply. The app adds no role and no capability. `metadata/default.meta` sets who may change the app's objects:
+
+| What | Who (default.meta) | Also needs |
+| --- | --- | --- |
+| Open the pages and read every panel | everyone (`read : [ * ]`) | `search`, `rest_properties_get`, and read access to `_internal`, `_introspection` and `_metrics` |
+| Edit this app's views and other objects with no stanza of their own | `admin`, `power`, `sc_admin` | — |
+| Edit saved searches, macros, lookups and transforms | `admin`, `sc_admin` | — |
+| Record APPROVE / DISMISS (`dq_agent_approvals`) and AI suggestions (`dq_agent_ai_suggestions`) | write: `admin`, `sc_admin` | — |
+| See or change the AI provider settings (`dq_agent_ai_config`) | `admin`, `sc_admin` only | — |
+| Run `derekaiping` (AI connection test, ASK, ticket, cleanup advice) | `admin`, `sc_admin` only | `list_storage_passwords` |
+| Save or read the AI provider key (`storage/passwords`, realm `splunk_exec_health_ai`) | `admin`, `sc_admin` only | `list_storage_passwords` |
+| Self-heal on Host Heartbeat (enable and re-run this app's saved searches) | write on saved searches: `admin`, `sc_admin` | `schedule_search` |
+| Disable a dashboard, macro or app from Knowledge objects | write on that object in its own app | to disable an app, a role that can manage apps (`admin` or `sc_admin`) |
+
+To let another role use a feature, add the role to the matching stanza in `metadata/local.meta`, not `default.meta`, so an upgrade keeps it.
+
+The handler logs every click that writes (`act <name> by=<user>`), every self-heal apply (`heal apply`) and every knowledge-object disable (`ko disable`) to `splunkd.log`. It never logs search values or the AI key. Find them with:
+
+```
+index=_internal sourcetype=splunkd "healthdash"
+```
 
 ### Splunk Enterprise
 
@@ -230,7 +254,7 @@ Edge tiles use `mstats rate_sum` against the Edge Processor counters in `_metric
 
 - Prefer `tstats` / `mstats` over raw event scans. Ingestion latency on Host Heartbeat now reads `tstats` per host per minute (`min`/`max` of `_indextime`) instead of every raw event in the last 15 minutes, so each figure is within about 30 seconds of the per-event value.
 - License GB/day reads `license_usage.log`, which is already summarized.
-- Default auto-refresh is 5 minutes (15 minutes for the 15-day license series, which covers complete days only).
+- Pages do not auto-refresh. Each search runs once per page load, and sections that need the same search share one request.
 - Narrow `exec_health_idx` if `index=*` is too wide (recommended on Splunk Cloud).
 
 ### Result caches (large estates)
@@ -270,8 +294,8 @@ python3 tools/validate_keys.py
 bash tools/package.sh
 ```
 
-`tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` as the only Python, and no `local/`. Validate Cloud self-service install with AppInspect 4.x:
+`tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` and `bin/healthdash.py` as the only Python, and no `local/` or `tools/`. AppInspect 4.x under Python 3.10 should report 0 failures under both the `cloud` and `private_app` tags. The warnings it still shows are expected: `collections.conf` is present (informational), the two Python files are Python 3 only, the `[outputlookup]` stanza in `commands.conf` overrides a built-in that has no script of its own, and two checks (binary compatibility and symlinks) only run on Linux or through the AppInspect API. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.100.spl --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.102.spl --mode precert --included-tags cloud --included-tags private_app
 ```
