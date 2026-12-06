@@ -79,7 +79,7 @@ PARAMS = {
     "tok_ko_confirm": (r"^(yes|no)$", "no"),
 }
 
-WRITES = {"decide", "ask", "ticket", "save_config", "conn_test", "ko_cleanup", "ko_classify"}
+WRITES = {"decide", "ask", "ticket", "save_config", "conn_test", "ko_cleanup", "ko_classify", "alert_ai"}
 TOKEN_RE = re.compile(r"\$([a-z_]+)\$")
 # Read only here and sent to storage/passwords; never a search parameter.
 SECRET_PARAMS = {"tok_cfg_key"}

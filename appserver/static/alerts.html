@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script>window.i18n_register=window.i18n_register||function(){};</script>
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.101">
+</head>
+<body>
+<div class="page">
+  <div class="hero">
+    <h1>Alerts</h1>
+    <p class="tagline">Splunk's own recommended monitoring alerts, each built from the Splunk documentation page linked on its card. They ship turned off. When one has results, the AI assistant explains the likely cause and suggests a fix, such as routing data that landed in main or the last chance index to the right index. Nothing on this page changes Splunk.</p>
+    <div class="hero-meta"><a id="reports" href="#">Reports</a><span>·</span><a id="setup" href="#">AI provider setup</a><span>·</span><a id="home" href="#">Executive overview</a></div>
+  </div>
+  <div class="controls no-print">
+    <label class="fld">Show
+      <select id="filter">
+        <option value="all">All alerts</option>
+        <option value="results">With results or fired</option>
+        <option value="enabled">Enabled</option>
+      </select>
+    </label>
+    <button class="btn" id="checkAll" type="button">Check all now</button>
+    <button class="btn secondary" id="refresh" type="button">Refresh status</button>
+    <span class="note" id="status"></span>
+  </div>
+  <div class="stats-row" id="stats"><div class="stat"><div class="val">…</div><div class="lbl">Loading</div></div></div>
+  <p class="note">To turn an alert on, open <b>Settings &gt; Searches, reports, and alerts</b>, filter to this app, find the <b>Exec Health Alert - …</b> search, edit its schedule, and add the alert action you want. Self-heal on Host Heartbeat does not turn these on. Before enabling, set the macros named on each card in <code>local/macros.conf</code> (or <b>Settings &gt; Advanced search &gt; Search macros</b>): <code>exec_health_default_index</code>, <code>exec_health_main_expected</code>, <code>exec_health_catchall_index</code>, and <code>exec_health_license_quota_gb</code>.</p>
+  <div class="section">
+    <h2 class="section-title" data-help="Each card is one saved search in this app. Enabled comes from the saved search: scheduled and not disabled. Last ran comes from the scheduler log and Last fired from the alert_fired records in _audit, both over the last 7 days. Check now runs the same search live over the window shown and lists what it finds. Ask AI sends the alert's description and up to 25 result rows to the saved AI provider. The reply comes back to this page only. It is not stored, and nothing in Splunk is changed.">Best-practice alerts</h2>
+    <div id="alerts"><p class="note">Loading alerts.</p></div>
+  </div>
+</div>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.101"></script>
+<script src="../../static/app/splunk_exec_health/alerts_catalog.js?v=1.7.101"></script>
+<script src="../../static/app/splunk_exec_health/alerts.js?v=1.7.101"></script>
+</body>
+</html>
