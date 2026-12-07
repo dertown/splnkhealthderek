@@ -1,7 +1,7 @@
 /* Shared helpers for the Splunk IQ HTML pages. */
 var Health = (function () {
-  var PILL_GOOD = ['GREEN', 'OK', 'ok', 'Healthy', 'approved', 'replied', 'PASS', 'LOCAL', 'READY', 'PROVIDER', 'Approve', 'SET', 'no', 'Turned off on purpose', 'ON PATTERN', 'In use', 'Required'];
-  var PILL_BAD = ['RED', 'ALERT', 'HOST DOWN', 'DATA SILENT', 'HEARTBEAT ONLY', 'HIGH', 'CLOCK AHEAD', 'FAILED', 'failed', 'FAIL', 'MISCONFIG', 'STALLED', 'MISSING', 'Gone quiet', 'No events in 30 days', 'Wrong sourcetype', 'QUIET', 'BELOW', 'Unused'];
+  var PILL_GOOD = ['GREEN', 'OK', 'ok', 'Healthy', 'approved', 'replied', 'PASS', 'LOCAL', 'READY', 'PROVIDER', 'Approve', 'SET', 'no', 'Turned off on purpose', 'ON PATTERN', 'In use', 'Required', 'ENABLED', 'QUIET NOW'];
+  var PILL_BAD = ['RED', 'ALERT', 'HOST DOWN', 'DATA SILENT', 'HEARTBEAT ONLY', 'HIGH', 'CLOCK AHEAD', 'FAILED', 'failed', 'FAIL', 'MISCONFIG', 'STALLED', 'MISSING', 'Gone quiet', 'No events in 30 days', 'Wrong sourcetype', 'QUIET', 'BELOW', 'Unused', 'FIRED', 'HAS RESULTS'];
   var PILL_WARN = ['YELLOW', 'DELAYED', 'WARMUP', 'N/A', 'open', 'TESTING', 'WAITING', 'RECURRING', 'Source gone quiet', 'New this week', 'In the catch-all', 'LEARNING', 'DISABLED', 'NOT SCHEDULED', 'Disabled'];
 
   function root() {
@@ -23,16 +23,23 @@ var Health = (function () {
     return window.location.origin + root() + '/splunkd/__raw/servicesNS/nobody/splunk_exec_health/data/healthdash/' + kind;
   }
 
+  // Splunk Web names its CSRF cookie after its own port. Use this port's
+  // cookie when it exists. Behind a proxy the browser port differs from
+  // Splunk Web's, so fall back to the only such cookie, but never guess
+  // between several (another Splunk instance on this host sets its own).
   function csrf() {
+    var prefix = 'splunkweb_csrf_token_';
     var port = window.location.port || '8000';
-    var cookies = (document.cookie || '').split(';');
-    for (var i = 0; i < cookies.length; i++) {
-      var parts = cookies[i].trim().split('=');
-      if (parts[0].indexOf('splunkweb_csrf_token_') === 0 && (parts[0] === 'splunkweb_csrf_token_' + port || parts[0].indexOf('splunkweb_csrf_token_') === 0)) {
-        return decodeURIComponent((parts.slice(1).join('=') || '').replace(/^"|"$/g, ''));
-      }
-    }
-    return '';
+    var found = {};
+    var names = [];
+    (document.cookie || '').split(';').forEach(function (cookie) {
+      var parts = cookie.trim().split('=');
+      if (parts[0].indexOf(prefix) !== 0) return;
+      found[parts[0]] = decodeURIComponent((parts.slice(1).join('=') || '').replace(/^"|"$/g, ''));
+      names.push(parts[0]);
+    });
+    if (Object.prototype.hasOwnProperty.call(found, prefix + port)) return found[prefix + port];
+    return names.length === 1 ? found[names[0]] : '';
   }
 
   function headers() {
@@ -387,6 +394,7 @@ var Health = (function () {
       { group: 'Agent' },
       { view: 'data_quality_agent', label: 'Data Quality Agent' },
       { view: 'health_reports', label: 'Reports' },
+      { view: 'health_alerts', label: 'Alerts' },
       { group: 'Configure' },
       { view: 'ai_provider_setup', label: 'AI provider' },
       { group: 'Help' },
@@ -604,5 +612,5 @@ var Health = (function () {
     return found;
   }
 
-  return { root: root, query: query, act: act, heal: heal, healRun: healRun, koDisable: koDisable, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koLoadRules: koLoadRules, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
+  return { root: root, query: query, act: act, pill: pill, heal: heal, healRun: healRun, koDisable: koDisable, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koLoadRules: koLoadRules, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
 })();

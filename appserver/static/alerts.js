@@ -1,0 +1,241 @@
+/* Alerts page: Splunk best-practice alerts, their state, live results, and an AI explanation.
+   Reads run named searches only. Ask AI is the one click-only search (alert_ai); its reply is
+   shown here and is not stored. Nothing on this page changes Splunk. */
+(function () {
+  var ALERTS = window.SplunkIQAlerts || [];
+  var MAX_ROWS = 25;
+  var status = {};
+  var results = {};
+  var errors = {};
+  var replies = {};
+  var running = {};
+  var asking = {};
+
+  Health.link('reports', 'health_reports');
+  Health.link('setup', 'ai_provider_setup');
+  Health.link('home', 'executive_overview');
+
+  var esc = Health.esc;
+
+  function stateOf(alert) {
+    var st = status[alert.name] || {};
+    var rows = results[alert.id];
+    return {
+      enabled: st.enabled || 'UNKNOWN',
+      lastRun: st.last_run || 'never',
+      lastStatus: st.last_status || '',
+      lastFired: st.last_fired || 'never',
+      fired: Health.num(st.fired_7d),
+      checked: rows !== undefined,
+      count: rows ? rows.length : 0
+    };
+  }
+
+  function windowLabel(value) {
+    var map = { '-15m': 'last 15 minutes', '-60m': 'last hour', '-24h': 'last 24 hours', '@d': 'today' };
+    return map[value] || value;
+  }
+
+  function verdict(s) {
+    if (s.checked && s.count) return 'HAS RESULTS';
+    if (s.fired) return 'FIRED';
+    if (s.checked) return 'QUIET NOW';
+    return '';
+  }
+
+  function resultTable(rows) {
+    if (!rows.length) return '<p class="note">The search returned nothing for this window, so the alert would not fire now.</p>';
+    var cols = Object.keys(rows[0]).filter(function (k) { return k.charAt(0) !== '_'; });
+    var html = '<div class="table-wrap"><table><thead><tr>';
+    cols.forEach(function (c) { html += '<th>' + esc(c.replace(/_/g, ' ')) + '</th>'; });
+    html += '</tr></thead><tbody>';
+    rows.slice(0, 50).forEach(function (row) {
+      html += '<tr>' + cols.map(function (c) {
+        var v = row[c];
+        return '<td>' + esc(Array.isArray(v) ? v.join(', ') : v) + '</td>';
+      }).join('') + '</tr>';
+    });
+    html += '</tbody></table></div>';
+    if (rows.length > 50) html += '<p class="note">Showing 50 of ' + rows.length + ' rows.</p>';
+    return html;
+  }
+
+  function card(alert) {
+    var s = stateOf(alert);
+    var v = verdict(s);
+    var docs = alert.docs.map(function (d) {
+      return '<a href="' + esc(d.url) + '" target="_blank" rel="noopener noreferrer">' + esc(d.title) + '</a>';
+    }).join('<br>');
+    var html = '<div class="alert-card" id="card_' + esc(alert.id) + '">';
+    html += '<div class="alert-head"><h3>' + esc(alert.title) + '</h3><div class="alert-pills">'
+      + Health.pill(s.enabled) + (v ? ' ' + Health.pill(v) : '') + '</div></div>';
+    html += '<p class="note">' + esc(alert.area) + ' · ' + esc(alert.scope) + ' · saved search <code>' + esc(alert.name) + '</code></p>';
+    html += '<dl class="alert-facts">'
+      + '<dt>Checks</dt><dd>' + esc(alert.checks) + '</dd>'
+      + '<dt>Threshold</dt><dd>' + esc(alert.threshold) + '</dd>'
+      + '<dt>Source</dt><dd>' + docs + '</dd>'
+      + '<dt>Schedule</dt><dd><code>' + esc(alert.schedule) + '</code> when enabled</dd>'
+      + '<dt>Last ran</dt><dd>' + esc(s.lastRun) + (s.lastStatus ? ' (' + esc(s.lastStatus) + ')' : '') + '</dd>'
+      + '<dt>Last fired</dt><dd>' + esc(s.lastFired) + (s.fired ? ' · fired ' + s.fired + ' times in 7 days' : '') + '</dd>'
+      + '</dl>';
+    html += '<div class="alert-actions">'
+      + '<button type="button" class="btn secondary" data-act="check" data-id="' + esc(alert.id) + '"' + (running[alert.id] ? ' disabled' : '') + '>'
+      + (running[alert.id] ? 'Checking…' : 'Check now (' + esc(windowLabel(alert.window)) + ')') + '</button>';
+    if (s.count) {
+      html += ' <button type="button" class="btn" data-act="ask" data-id="' + esc(alert.id) + '"' + (asking[alert.id] ? ' disabled' : '') + '>'
+        + (asking[alert.id] ? 'Asking the AI…' : 'Ask AI: cause and fix') + '</button>';
+    } else if (s.fired && !s.checked) {
+      html += ' <span class="note">Fired recently. Check now to load its results, then ask the AI.</span>';
+    }
+    html += '</div>';
+    if (errors[alert.id]) html += '<p class="note error">' + esc(errors[alert.id]) + '</p>';
+    if (s.checked) html += '<div class="alert-results"><div class="sub-title">Results now</div>' + resultTable(results[alert.id]) + '</div>';
+    if (replies[alert.id]) html += '<div class="alert-ai"><div class="sub-title">AI assistant</div>' + replies[alert.id] + '</div>';
+    html += '</div>';
+    return html;
+  }
+
+  function visible(alert) {
+    var f = document.getElementById('filter').value;
+    var s = stateOf(alert);
+    if (f === 'results') return s.count > 0 || s.fired > 0;
+    if (f === 'enabled') return s.enabled === 'ENABLED';
+    return true;
+  }
+
+  function paintStats() {
+    var enabled = 0, fired = 0, withRows = 0, checked = 0;
+    ALERTS.forEach(function (a) {
+      var s = stateOf(a);
+      if (s.enabled === 'ENABLED') enabled++;
+      if (s.fired) fired++;
+      if (s.checked) checked++;
+      if (s.count) withRows++;
+    });
+    Health.stats(document.getElementById('stats'), [
+      { val: ALERTS.length, lbl: 'Best-practice alerts' },
+      { val: enabled, lbl: 'Enabled', kind: enabled ? 'ok' : '' },
+      { val: fired, lbl: 'Fired in 7 days', kind: fired ? 'bad' : 'ok' },
+      { val: checked ? withRows : '–', lbl: 'With results now (' + checked + ' checked)', kind: withRows ? 'bad' : '' }
+    ]);
+  }
+
+  function paint() {
+    paintStats();
+    var shown = ALERTS.filter(visible);
+    var el = document.getElementById('alerts');
+    if (!ALERTS.length) { el.innerHTML = '<p class="note error">alerts_catalog.js did not load.</p>'; return; }
+    el.innerHTML = shown.length ? shown.map(card).join('') : '<p class="note">No alert matches this filter.</p>';
+    Array.prototype.forEach.call(el.querySelectorAll('button[data-act]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var alert = byId(btn.getAttribute('data-id'));
+        if (!alert) return;
+        if (btn.getAttribute('data-act') === 'check') check(alert);
+        else ask(alert);
+      });
+    });
+  }
+
+  function byId(id) {
+    for (var i = 0; i < ALERTS.length; i++) if (ALERTS[i].id === id) return ALERTS[i];
+    return null;
+  }
+
+  function loadStatus() {
+    var note = document.getElementById('status');
+    note.textContent = 'Reading alert state…';
+    return Health.query('alerts_status').then(function (rows) {
+      status = {};
+      rows.forEach(function (row) { status[row.title] = row; });
+      note.textContent = rows.length ? '' : 'No Exec Health Alert searches were found in this app. Restart Splunk or reinstall the app so the new saved searches load.';
+    }, function (error) {
+      note.textContent = 'Could not read alert state: ' + (error && error.message ? error.message : error);
+    }).then(function () {
+      paint();
+      // Load results straight away for anything that fired, so the AI button is ready.
+      ALERTS.forEach(function (a) { if (stateOf(a).fired && results[a.id] === undefined) check(a); });
+    });
+  }
+
+  function check(alert) {
+    if (running[alert.id]) return Promise.resolve();
+    running[alert.id] = true;
+    delete errors[alert.id];
+    paint();
+    return Health.query(alert.query).then(function (rows) {
+      results[alert.id] = rows;
+    }, function (error) {
+      errors[alert.id] = 'The check could not run: ' + (error && error.message ? error.message : error);
+    }).then(function () {
+      running[alert.id] = false;
+      paint();
+    });
+  }
+
+  // tok_ai_brief may not contain | " \ ` $ or line breaks (bin/healthdash.py PARAMS).
+  function clean(text) {
+    return String(text === undefined || text === null ? '' : text).replace(/"/g, "'").replace(/[|\\`$\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  }
+
+  function facts(alert) {
+    var rows = results[alert.id] || [];
+    var s = stateOf(alert);
+    var parts = [
+      'Alert: ' + alert.title + ' (saved search ' + alert.name + ').',
+      'Area: ' + alert.area + '. Applies to: ' + alert.scope + '.',
+      'What it checks: ' + alert.checks,
+      'Threshold: ' + alert.threshold,
+      'Documentation: ' + alert.docs.map(function (d) { return d.title; }).join('; ') + '.',
+      'Check window: ' + windowLabel(alert.window) + '. Rows found: ' + rows.length + '. Last fired: ' + s.lastFired + '.',
+      'Result rows (first ' + Math.min(rows.length, MAX_ROWS) + '):'
+    ];
+    var out = clean(parts.join(' '));
+    rows.slice(0, MAX_ROWS).forEach(function (row, i) {
+      var line = ' Row ' + (i + 1) + ': ' + Object.keys(row).filter(function (k) { return k.charAt(0) !== '_'; }).map(function (k) {
+        var v = row[k];
+        return k + '=' + (Array.isArray(v) ? v.join(', ') : v);
+      }).join('; ') + '.';
+      line = clean(line);
+      if (out.length + line.length + 1 < 5900) out += ' ' + line;
+    });
+    return out.slice(0, 5990);
+  }
+
+  function ask(alert) {
+    if (asking[alert.id] || !(results[alert.id] || []).length) return;
+    asking[alert.id] = true;
+    replies[alert.id] = '<p class="note">Asking the saved AI provider…</p>';
+    paint();
+    Health.act('alert_ai', { tok_ai_brief: facts(alert) }).then(function (rows) {
+      var row = (rows && rows[0]) || {};
+      if (row.status === 'replied' && row.reply && row.reply !== 'none') {
+        replies[alert.id] = Health.reply(row.reply, { from_ai: [row.provider, row.model].filter(Boolean).join(' ') })
+          + '<p class="note">Suggestion only. Review it before changing anything; this app applies no changes.</p>';
+      } else {
+        replies[alert.id] = '<p class="note error">The provider did not reply. Save an AI provider under Configure, then try again. '
+          + esc(row.cleanup_error || 'No rows. The provider is off or the key is missing.') + '</p>';
+      }
+    }, function (error) {
+      replies[alert.id] = '<p class="note error">' + esc(error && error.message ? error.message : error) + '</p>';
+    }).then(function () {
+      asking[alert.id] = false;
+      paint();
+    });
+  }
+
+  document.getElementById('filter').addEventListener('change', paint);
+  document.getElementById('refresh').addEventListener('click', loadStatus);
+  document.getElementById('checkAll').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    var queue = ALERTS.slice();
+    function next() {
+      var batch = queue.splice(0, 3);
+      if (!batch.length) { btn.disabled = false; return Promise.resolve(); }
+      return Promise.all(batch.map(check)).then(next);
+    }
+    next();
+  });
+  paint();
+  loadStatus();
+})();

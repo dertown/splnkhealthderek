@@ -7,6 +7,7 @@
   <view name="knowledge_objects" />
   <view name="data_quality_agent" />
   <view name="health_reports" />
+  <view name="health_alerts" />
   <collection label="Configure">
     <view name="ai_provider_setup" />
   </collection>

@@ -266,3 +266,13 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .sub-title { font-size: 0.9rem; font-weight: 600; color: var(--text); margin: 18px 0 8px; }
 .ko-app-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .ko-app-actions a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+/* Alerts page */
+.alert-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+.alert-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.alert-head h3 { margin: 0; font-size: 1rem; color: var(--text); }
+.alert-facts { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 10px 0; font-size: 0.82rem; }
+.alert-facts dt { color: var(--muted); }
+.alert-facts dd { margin: 0; color: var(--text); }
+.alert-facts a { color: var(--accent); }
+.alert-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.alert-results, .alert-ai { margin-top: 8px; }
