@@ -8,6 +8,7 @@
   var map = null;
   var bounds = { events: 'events', mean: 'mean', drop_bound: 'drop (2σ)', burst_bound: 'burst (2σ)' };
   var LABEL = { site: 'Site', host: 'Host', ingest_method: 'Ingestion path', family: 'Sourcetype family', endpoint: 'Sourcetype', splunk_index: 'Index' };
+  var MAP_NOTE = 'Read it left to right. Thicker means more events. Click a family, host, path, sourcetype, or index to redraw the map around it. Scroll to zoom, drag to pan, double-click a node to zoom to it.';
   var HOVER_HINT = 'Hover a node to light its path. Click it to select it and fill the tables below.';
   var sliceColumns = [
     { key: 'environment', label: 'Site' },
@@ -55,7 +56,7 @@
     return Object.keys(seen).length;
   }
   function describe() {
-    return focus ? ' · ' + LABEL[focus.col] + ' ' + focus.name : '';
+    return focus ? ' · ' + LABEL[focus.col] + ' ' + focus.name : ' · whole estate';
   }
 
   function endpointTable(list) {
@@ -208,6 +209,7 @@
 
   function apply(reveal) {
     document.getElementById('selected').textContent = describe();
+    document.getElementById('clearSel').hidden = !focus;
     if (map) map.setFocus(focus);
     var title = document.getElementById('mapTitle');
     var note = document.getElementById('mapNote');
@@ -216,7 +218,7 @@
       : 'Estate map: site and host → ingestion path → family and sourcetype → index';
     note.textContent = focus
       ? 'This drawing is only the ' + LABEL[focus.col].toLowerCase() + ' ' + focus.name + '. The columns are the hosts, ingestion paths, sourcetypes, and indexes in that selection. Click Whole estate to return to every flow.'
-      : 'Click a family, a host, a path, or a sourcetype and this map is drawn again around that choice. A family opens into its sourcetypes. Scroll to zoom, drag to pan, double-click a node to zoom to it.';
+      : MAP_NOTE;
     var chosen = selection();
     paintLists(chosen);
     showFlows(chosen);
@@ -264,41 +266,112 @@
     apply(false);
   }).catch(function (error) { Health.fail(document.getElementById('stats'), error); });
 
-  function countStatus(list, names) {
-    return list.filter(function (row) { return names.indexOf(row.status) >= 0; }).length;
+  // ---- Feeds you expect -------------------------------------------------------------------------
+  // One kind per status, so a feed's state is a colour, a shape, and a word.
+  var FEED_KIND = {
+    'Gone quiet': 'down', 'No events in 30 days': 'down', 'Wrong sourcetype': 'down',
+    'Source gone quiet': 'late', 'New this week': 'late', 'In the catch-all': 'late',
+    'Turned off on purpose': 'off', 'Healthy': 'use'
+  };
+  var FEED_KEYS = [
+    { kind: 'down', label: 'Needs a look' }, { kind: 'late', label: 'Watch' },
+    { kind: 'use', label: 'Healthy' }, { kind: 'off', label: 'Turned off on purpose' }
+  ];
+  var feedRows = [];
+  var feedKind = '';
+  var FEED_COLUMNS = [
+    { key: 'index', label: 'Index' }, { key: 'sourcetype', label: 'Sourcetype' }, { key: 'source', label: 'Source' },
+    { key: 'status', label: 'Status' }, { key: 'last_event', label: 'Last event' },
+    { key: 'silent_min', label: 'Minutes since last event' }, { key: 'expected_sourcetype', label: 'Expected sourcetype' },
+    { key: 'count', label: 'Events (30d)' }, { key: 'notes', label: 'Notes' }
+  ];
+
+  function kindOfFeed(row) { return FEED_KIND[row.status] || 'use'; }
+
+  function paintFeeds() {
+    var tally = { down: 0, late: 0, use: 0, off: 0 };
+    feedRows.forEach(function (row) { tally[kindOfFeed(row)] += 1; });
+    var counted = tally.down + tally.late + tally.use;
+    var tone = tally.down ? 'bad' : (tally.late ? 'warn' : 'ok');
+    var head = tally.down
+      ? tally.down + ' of ' + counted + ' feeds need a look.'
+      : (tally.late ? 'No feed is down, but ' + tally.late + ' to watch.' : 'All ' + counted + ' feeds are arriving as expected.');
+    var gone = feedRows.filter(function (r) { return r.status === 'Gone quiet' || r.status === 'No events in 30 days'; }).length;
+    var wrong = feedRows.filter(function (r) { return r.status === 'Wrong sourcetype'; }).length;
+    var detail = tally.down ? [gone ? gone + ' gone quiet' : '', wrong ? wrong + ' with the wrong sourcetype' : ''].filter(Boolean).join(', ') + '.' : '';
+    document.getElementById('feedVerdict').innerHTML = '<div class="verdict ' + tone + '" role="status"><p><b>' + Health.esc(head) + '</b></p>'
+      + (detail && detail !== '.' ? '<p>' + Health.esc(detail) + '</p>' : '') + '</div>';
+    Health.stack(document.getElementById('feedBar'), FEED_KEYS.map(function (k) { return { kind: k.kind, n: tally[k.kind], label: k.label }; }),
+      function (kind) { feedKind = feedKind === kind ? '' : kind; paintFeeds(); }, 'Feeds by state');
+    var shown = feedKind ? feedRows.filter(function (row) { return kindOfFeed(row) === feedKind; }) : feedRows;
+    var el = document.getElementById('feeds');
+    Health.table(el, shown, FEED_COLUMNS);
+    if (feedKind) el.insertAdjacentHTML('afterbegin', '<p class="note">Showing only the ' + Health.esc(FEED_KEYS.filter(function (k) { return k.kind === feedKind; })[0].label.toLowerCase())
+      + ' feeds. Click the same colour again to show all.</p>');
+    needs.feeds = tally.down;
+    needs.feedsWatch = tally.late;
+    paintAttention();
   }
-  Health.query('feed_catalog').then(function (feedRows) {
-    if (!feedRows.length) {
-      document.getElementById('feedStats').innerHTML = '';
+
+  // What needs a look, one line near the top, so the map is not the only thing a person sees.
+  var needs = { feeds: null, feedsWatch: 0, catchall: null, catchallEvents: 0 };
+  function paintAttention() {
+    var el = document.getElementById('attention');
+    if (needs.feeds === null && needs.catchall === null) return;
+    var items = [];
+    if (needs.feeds) items.push('<a href="#feedsGroup">' + Health.dot('down') + needs.feeds + (needs.feeds === 1 ? ' expected feed needs a look' : ' expected feeds need a look') + '</a>');
+    else if (needs.feedsWatch) items.push('<a href="#feedsGroup">' + Health.dot('late') + needs.feedsWatch + ' to watch in the expected feeds</a>');
+    if (needs.catchall) items.push('<a href="#catchall">' + Health.dot('late') + needs.catchall + ' source' + (needs.catchall === 1 ? '' : 's') + ' landing in a catch-all index</a>');
+    var tone = needs.feeds ? 'bad' : (items.length ? 'warn' : (needs.feeds === null || needs.catchall === null ? '' : 'ok'));
+    if (!items.length && (needs.feeds === null || needs.catchall === null)) { el.innerHTML = ''; return; }
+    el.innerHTML = '<div class="verdict ' + tone + '" role="status"><p><b>' + (items.length ? 'Needs a look' : 'Expected feeds are arriving and nothing is landing in a catch-all.') + '</b></p>'
+      + (items.length ? '<p class="jumps">' + items.map(function (i) { return '<span class="jump-link">' + i + '</span>'; }).join('') + '</p>' : '') + '</div>';
+  }
+
+  Health.query('feed_catalog').then(function (rowsIn) {
+    if (!rowsIn.length) {
+      document.getElementById('feedVerdict').innerHTML = '';
+      document.getElementById('feedBar').innerHTML = '';
       document.getElementById('feeds').innerHTML = '<p class="note">No feeds in the list yet. In the feed_catalog lookup (KV Store; the README shows how), add a row, set the state to active, and name the index and sourcetype you expect.</p>';
       return;
     }
-    Health.stats(document.getElementById('feedStats'), [
-      { val: countStatus(feedRows, ['Gone quiet', 'No events in 30 days']), lbl: 'Gone quiet', kind: 'bad' },
-      { val: countStatus(feedRows, ['Wrong sourcetype']), lbl: 'Wrong sourcetype', kind: 'bad' },
-      { val: countStatus(feedRows, ['New this week']), lbl: 'New this week', kind: 'warn' }
-    ]);
-    Health.table(document.getElementById('feeds'), feedRows, [
-      { key: 'index', label: 'Index' }, { key: 'sourcetype', label: 'Sourcetype' }, { key: 'source', label: 'Source' },
-      { key: 'status', label: 'Status' }, { key: 'last_event', label: 'Last event' },
-      { key: 'silent_min', label: 'Minutes since last event' }, { key: 'expected_sourcetype', label: 'Expected sourcetype' },
-      { key: 'count', label: 'Events (30d)' }, { key: 'notes', label: 'Notes' }
-    ]);
+    feedRows = rowsIn;
+    paintFeeds();
   }).catch(function (error) { Health.fail(document.getElementById('feeds'), error); });
+
+  // ---- Catch-all ----------------------------------------------------------------------------------
   Promise.all([
     settled(Health.query('quarantine_daily')),
     settled(Health.query('quarantine_rows'))
   ]).then(function (res) {
+    var verdict = document.getElementById('catchVerdict');
     if (res[0].error) Health.fail(document.getElementById('quarantineDaily'), res[0].error);
     else {
       var keys = Object.keys((res[0].rows[0] || {})).filter(function (key) { return key !== '_time' && key !== '_span' && key.charAt(0) !== '_'; });
-      Charts.line(document.getElementById('quarantineDaily'), res[0].rows, '_time', keys.slice(0, 8));
+      if (keys.length) Charts.line(document.getElementById('quarantineDaily'), res[0].rows, '_time', keys.slice(0, 8));
+      else document.getElementById('quarantineDaily').innerHTML = '<p class="note">Nothing to chart.</p>';
     }
-    if (res[1].error) Health.fail(document.getElementById('quarantineRows'), res[1].error);
-    else if (!res[1].rows.length) document.getElementById('quarantineRows').innerHTML = '<p class="note">Nothing has landed in the catch-all indexes in the last 7 days.</p>';
-    else Health.table(document.getElementById('quarantineRows'), res[1].rows, [
-      { key: 'index', label: 'Index' }, { key: 'sourcetype', label: 'Sourcetype' }, { key: 'source', label: 'Source' },
-      { key: 'count', label: 'Events' }, { key: 'first_event', label: 'First event' }, { key: 'last_event', label: 'Last event' }
-    ]);
+    if (res[1].error) {
+      Health.fail(document.getElementById('quarantineRows'), res[1].error);
+      verdict.innerHTML = '';
+    } else if (!res[1].rows.length) {
+      verdict.innerHTML = '<div class="verdict ok" role="status"><p><b>Nothing has landed in a catch-all index in the last 7 days.</b></p></div>';
+      document.getElementById('quarantineRows').innerHTML = '';
+      needs.catchall = 0;
+    } else {
+      var rowsQ = res[1].rows;
+      var total = rowsQ.reduce(function (sum, row) { return sum + (Number(row.count) || 0); }, 0);
+      var indexes = distinct(rowsQ, 'index'), types = distinct(rowsQ, 'sourcetype');
+      verdict.innerHTML = '<div class="verdict warn" role="status"><p><b>' + total.toLocaleString() + ' events landed in ' + indexes + (indexes === 1 ? ' catch-all index' : ' catch-all indexes') + ' in the last 7 days.</b></p>'
+        + '<p>They came from ' + rowsQ.length + ' source' + (rowsQ.length === 1 ? '' : 's') + ' across ' + types + ' sourcetype' + (types === 1 ? '' : 's') + '. Find who sends them and give them a proper index.</p></div>';
+      Health.table(document.getElementById('quarantineRows'), rowsQ, [
+        { key: 'index', label: 'Index' }, { key: 'sourcetype', label: 'Sourcetype' }, { key: 'source', label: 'Source' },
+        { key: 'count', label: 'Events' }, { key: 'first_event', label: 'First event' }, { key: 'last_event', label: 'Last event' }
+      ]);
+      needs.catchall = rowsQ.length;
+    }
+    paintAttention();
   });
+
+  document.getElementById('clearSel').addEventListener('click', function () { pick(null, false); });
 })();

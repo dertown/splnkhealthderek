@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.109">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.112">
 </head>
 <body>
 <div class="page">
@@ -33,6 +33,7 @@
     <label class="fld">Show
       <select id="filter">
         <option value="all">All alerts</option>
+        <option value="issues">With findings now</option>
         <option value="results">With results or fired</option>
         <option value="enabled">Turned on</option>
         <option value="disabled">Turned off</option>
@@ -45,6 +46,13 @@
     <button class="btn secondary" id="refresh" type="button">Refresh status</button>
     <span class="note" id="status"></span>
   </div>
+  <div id="alertVerdict" aria-live="polite"></div>
+  <div class="kind-key alert-key" aria-label="Card colours">
+    <span><i class="dot down" aria-hidden="true"></i>Findings now, error or severe</span>
+    <span><i class="dot late" aria-hidden="true"></i>Findings now, warning</span>
+    <span><i class="dot low" aria-hidden="true"></i>Fired in the last 7 days</span>
+    <span><i class="dot use" aria-hidden="true"></i>Checked, clear</span>
+  </div>
   <div class="stats-row" id="stats"><div class="stat"><div class="val">…</div><div class="lbl">Loading</div></div></div>
   <details class="howto">
     <summary>How to turn an alert on</summary>
@@ -55,8 +63,8 @@
     <div id="alerts"><p class="note">Loading alerts.</p></div>
   </div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.109"></script>
-<script src="../../static/app/splunk_exec_health/alerts_catalog.js?v=1.7.109"></script>
-<script src="../../static/app/splunk_exec_health/alerts.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/alerts_catalog.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/alerts.js?v=1.7.112"></script>
 </body>
 </html>

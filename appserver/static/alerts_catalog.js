@@ -397,8 +397,8 @@ window.SplunkIQAlerts = [
   "title": "SC4S syslog source gone quiet",
   "area": "SC4S and Edge Processor",
   "scope": "Cloud and Enterprise",
-  "checks": "Host and sourcetype pairs that sent SC4S or syslog events in the last 24 hours but none for longer than the silence limit.",
-  "threshold": "This app's own rule. The limit is exec_health_silence_sec (default 3600 seconds). The SC4S filter is the exec_health_sc4s macro; set it to your exact sourcetypes if you know them.",
+  "checks": "Host and sourcetype pairs that sent syslog or SC4S events in the last 24 hours but none for longer than the silence limit. Events read from a file by a forwarder are not syslog and are not counted.",
+  "threshold": "This app's own rule. The limit is exec_health_silence_sec (default 3600 seconds). The filter is the exec_health_syslog macro: the exec_health_sc4s sourcetypes, minus any event whose source is a file path. Set the macros to your exact sourcetypes if you know them.",
   "docs": [
    {
     "title": "Splunk IQ: SC4S Syslog & Edge/Ingest Processors",

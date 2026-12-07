@@ -3,55 +3,93 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.109">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.112">
 </head>
 <body>
 <div class="page">
   <div class="hero">
     <h1>Data Topology</h1>
-    <p class="tagline">Every host, ingestion path, sourcetype, and index in one map. Scroll to zoom from sites down to single hosts and sourcetypes.</p>
-    <div class="hero-meta"><a id="home" href="#">Executive Overview</a></div>
+    <p class="tagline">Where does your data come from, how does it get in, and where does it end up? The map below follows every host, ingestion path, sourcetype, and index from the last 24 hours. Click any part of it to see only what flows through that part.</p>
+    <div class="hero-meta"><a id="home" href="#">Executive Overview</a><span>·</span><a href="#selection">Selection</a><span>·</span><a href="#flows">Flows</a><span>·</span><a href="#feedsGroup">Expected feeds</a><span>·</span><a href="#catchall">Catch-all</a></div>
   </div>
-  <div class="stats-row" id="stats"></div>
+
+  <h2 class="page-group" id="mapGroup">Where does my data come from and go?</h2>
   <div class="section">
     <h2 class="section-title" id="mapTitle" data-help="Every host, ingestion path, sourcetype, and index from the last 24 hours, with nothing folded into an Other node. Hosts are grouped into sites. A site is one domain, or one IPv4 /16, and a domain is listed once. Sourcetypes are grouped into families: a known product, or the prefix of the sourcetype. Click a family and the map is drawn again as only that family, with its sourcetypes listed. The title and the line above the map name what you are looking at. Click Whole estate to return. A host, a path, a sourcetype, a site, or an index does the same for its own flows. Bar height follows volume, with the largest flow held back so the smaller ones stay visible.">Estate map: site and host → ingestion path → family and sourcetype → index</h2>
-    <p class="note" id="mapNote">Click a family, a host, a path, or a sourcetype and this map is drawn again around that choice. A family opens into its sourcetypes. Scroll to zoom, drag to pan, double-click a node to zoom to it.</p>
+    <p class="note" id="mapNote">Read it left to right. Thicker means more events. Click a family, host, path, sourcetype, or index to redraw the map around it. Scroll to zoom, drag to pan, double-click a node to zoom to it.</p>
     <div id="map"></div>
     <p class="note" id="mapHover">Loading every host, path, sourcetype, and index…</p>
   </div>
+  <div class="stats-row" id="stats"></div>
+  <div id="attention" aria-live="polite"></div>
+
+  <h2 class="page-group" id="selection">What flows through my selection?</h2>
   <div class="section">
-    <h2 class="section-title" id="missingTitle" data-help="With nothing selected, the busiest host, path, sourcetype, and index combinations. After you click a node, every flow that passes through it. Click a row to redraw the map around that host.">Busiest flows on the map</h2>
-    <div id="missing"></div>
-  </div>
-  <div class="section"><h2 class="section-title" data-help="The busiest combinations of host, ingestion path, and index over the last few hours. Click a row to focus that host.">Top source → path → index flows</h2><div id="paths"></div></div>
-  <div class="section">
-    <h2 class="section-title" data-help="Counts for whatever you clicked: how many hosts, events, indexes, and ingestion paths are in that selection.">Selected from the map <span id="selected" class="note"></span></h2>
+    <h2 class="section-title" data-help="Counts for whatever you clicked on the map: how many hosts, events, indexes, and ingestion paths are in that selection, with its volume over the last 24 hours. With nothing selected this is the whole estate.">Selection<span id="selected" class="note"></span></h2>
+    <div class="controls"><button type="button" class="btn secondary" id="clearSel" hidden>Clear selection: show the whole estate</button></div>
     <div class="stats-row" id="srcStats"></div>
     <div id="srcSlice"></div>
-    <h2 class="section-title" data-help="Event volume for the selection over the last 24 hours. The middle line is the usual level. The other two lines are two standard deviations below and above that level.">24-hour volume and 2σ drop / burst</h2>
+    <h3 class="sub-title" title="Event volume for the selection over the last 24 hours. The middle line is the usual level. The other two lines are two standard deviations below and above that level.">24-hour volume with its normal range</h3>
+    <p class="section-sub">The middle line is the usual level. A point below the lower line is a drop, and above the upper line is a burst.</p>
     <div id="srcTrend"><p class="note">Click the map or a source to see volume against the 2σ drop and burst bounds.</p></div>
-    <h2 class="section-title" data-help="Time buckets in that trend that fell below the low line or rose above the high line.">Drop and burst buckets</h2>
+    <h3 class="sub-title" title="Time buckets in that trend that fell below the low line or rose above the high line.">Drops and bursts</h3>
     <div id="srcOutliers"></div>
   </div>
-  <div class="section"><h2 class="section-title" data-help="Which forwarder is connected to which indexer, from the tcpin connection logs.">Forwarder → indexer (tcpin)</h2><div id="tcpin"></div></div>
+
+  <div class="section" id="flows">
+    <h2 class="section-title" id="missingTitle" data-help="With nothing selected, the busiest host, path, sourcetype, and index combinations. After you click a node, every flow that passes through it. Click a row to redraw the map around that host.">Busiest flows on the map</h2>
+    <p class="section-sub">One row per host, path, sourcetype, and index. Click a row to redraw the map around that host.</p>
+    <div id="missing"></div>
+    <details class="fold">
+      <summary>Show the top source → path → index flows over the last few hours</summary>
+      <div id="paths"></div>
+    </details>
+    <details class="fold">
+      <summary>Show forwarder → indexer connections</summary>
+      <p class="section-sub">Which forwarder is connected to which indexer, from the tcpin connection logs.</p>
+      <div id="tcpin"></div>
+    </details>
+  </div>
+
+  <h2 class="page-group" id="feedsGroup">Am I getting the feeds I expect?</h2>
   <div class="section">
     <h2 class="section-title" data-help="The last 30 days against the feeds you listed. Gone quiet means nothing arrived within the minutes you set. Wrong sourcetype means the data arrived under a different sourcetype than the one you named. New this week means that source was first seen in the last 7 days. A row marked turned off on purpose is listed and is not counted.">Feeds you expect</h2>
-    <p class="note">The last 30 days, compared with the feed list (the feed_catalog lookup, kept in KV Store so upgrades keep it; the README shows how to edit it). Add a row for each feed. Name the index, the sourcetype you expect, and how many minutes of silence count as a problem. Gone quiet means nothing arrived in that time. Wrong sourcetype means the data arrived, but not as the sourcetype you named. New this week means that source was first seen in the last 7 days. A row you mark as turned off on purpose stays on the list and is not counted.</p>
-    <div class="stats-row" id="feedStats"></div>
-    <div id="feeds"></div>
+    <p class="section-sub">Your feed list compared with what actually arrived in the last 30 days. Click a colour to list only those.</p>
+    <div id="feedVerdict" aria-live="polite"></div>
+    <div id="feedBar"></div>
+    <div id="feeds"><p class="note">Loading the feed list.</p></div>
+    <details class="fold howto">
+      <summary>How to set up the feed list</summary>
+      <ul class="plain">
+        <li>The list is the <code>feed_catalog</code> lookup, kept in KV Store so upgrades keep it. The README shows how to edit it.</li>
+        <li>Add a row for each feed. Name the index, the sourcetype you expect, and how many minutes of silence count as a problem.</li>
+        <li><b>Gone quiet</b>: nothing arrived in that time. <b>Wrong sourcetype</b>: data arrived, but not as the sourcetype you named. <b>New this week</b>: that source was first seen in the last 7 days.</li>
+        <li>A row you mark as turned off on purpose stays on the list and is not counted.</li>
+      </ul>
+    </details>
   </div>
+
+  <h2 class="page-group" id="catchall">Is unexpected data landing in a catch-all?</h2>
   <div class="section">
     <h2 class="section-title" data-help="Indexes where unexpected data is allowed to land. The starting names are quarantine, lastchance, and main. Delete a row in the feed list when that index is a normal destination.">Catch-all indexes</h2>
-    <p class="note">Where unexpected data is allowed to land. In the feed list, set that index's state to catchall. The name is whatever this stack uses. The starting list includes quarantine, lastchance, and main. Delete a row when that index is a normal place for data, especially main.</p>
-    <h2 class="section-title" data-help="How many events each sourcetype put into the catch-all indexes, one point per day for the last 7 days.">Events per day by sourcetype</h2>
+    <p class="section-sub">A catch-all is where data lands when nothing else claims it. Anything here is a feed nobody planned for, or a sender with a wrong index.</p>
+    <div id="catchVerdict" aria-live="polite"></div>
+    <h3 class="sub-title" title="How many events each sourcetype put into the catch-all indexes, one point per day for the last 7 days.">Events per day by sourcetype</h3>
     <div id="quarantineDaily"></div>
-    <h2 class="section-title" data-help="The index, sourcetype, and source of what landed in a catch-all over the last 7 days. The index column tells quarantine, lastchance, and main apart.">What is in the catch-all</h2>
+    <h3 class="sub-title" title="The index, sourcetype, and source of what landed in a catch-all over the last 7 days. The index column tells quarantine, lastchance, and main apart.">What is in the catch-all</h3>
     <div id="quarantineRows"></div>
+    <details class="fold howto">
+      <summary>How catch-all indexes are chosen</summary>
+      <ul class="plain">
+        <li>In the feed list, set that index's state to <code>catchall</code>. The name is whatever this stack uses.</li>
+        <li>The starting list includes quarantine, lastchance, and main. Delete a row when that index is a normal place for data, especially main.</li>
+      </ul>
+    </details>
   </div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.109"></script>
-<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.109"></script>
-<script src="../../static/app/splunk_exec_health/topomap.js?v=1.7.109"></script>
-<script src="../../static/app/splunk_exec_health/topology.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/topomap.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/topology.js?v=1.7.112"></script>
 </body>
 </html>

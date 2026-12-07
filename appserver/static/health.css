@@ -249,7 +249,7 @@ input, select {
 .footer-links a:hover { text-decoration: underline; }
 code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
 pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; overflow-x: auto; font-size: 0.8rem; }
-.cache-note { position: fixed; right: 16px; bottom: 12px; z-index: 20; max-width: 360px; padding: 8px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 0.8rem; }
+.cache-note { margin: 0 0 16px; padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 8px; color: var(--text); font-size: 0.82rem; line-height: 1.45; }
 .cache-note a { color: var(--accent); }
 
 /* Knowledge objects: AI savings tiles and the apps-to-act-on table. */
@@ -281,8 +281,6 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .group-title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border); font-size: 0.9rem; color: var(--text); }
 .group-title .group-count { font-size: 0.75rem; font-weight: 400; color: var(--muted); }
 .alert-card { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
-.alert-card.on { border-left-color: var(--success); }
-.alert-card.hot { border-left-color: var(--error); }
 .alert-card > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; }
 .alert-card > summary::-webkit-details-marker { display: none; }
 .alert-card > summary:hover { background: var(--surface-2); }
@@ -396,3 +394,23 @@ details.fold > summary { cursor: pointer; font-size: 0.85rem; color: var(--accen
 span.seg { cursor: default; }
 ul.plain { margin: 8px 0 0; padding-left: 1.2em; max-width: 90ch; line-height: 1.55; }
 ul.plain li { margin: 4px 0; }
+/* Alert cards: a finding now is the loudest state. Tint, a thick edge, a labelled chip, and who is affected. */
+.alert-card.clear { border-left-color: var(--success); }
+.alert-card.recent { border-left-color: var(--warn); }
+.alert-card.failed { border-left-color: var(--muted); border-left-style: dashed; }
+.alert-card.issue { border-left-width: 6px; }
+.alert-card.issue.bad { border-color: #f8514980; border-left-color: var(--error); background: linear-gradient(90deg, #f851491a, var(--surface) 55%); }
+.alert-card.issue.warn { border-color: #d2992280; border-left-color: var(--warn); background: linear-gradient(90deg, #d299221a, var(--surface) 55%); }
+.alert-card.issue .alert-title { font-weight: 700; }
+.alert-card.issue > summary:hover { background: transparent; filter: brightness(1.12); }
+.alert-affects { grid-column: 1 / -1; padding-left: 1em; font-size: 0.8rem; font-weight: 600; color: var(--text); }
+.group-flag { margin-left: auto; }
+.alert-key { margin: 0 0 12px; }
+.jumps { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+.jump { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.8rem; cursor: pointer; }
+.jump.bad { border-color: var(--error); } .jump.warn { border-color: var(--warn); }
+.jump:hover, .jump:focus-visible { background: var(--surface); outline: 2px solid var(--accent); outline-offset: 1px; }
+.jump-link { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); font-size: 0.8rem; }
+.jump-link a { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; }
+.jump-link a:hover { text-decoration: underline; }
+#attention:empty { display: none; }

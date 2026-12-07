@@ -931,7 +931,7 @@ search index=_internal sourcetype=splunkd source=*metrics.log group=queue blocke
         ),
         _area_row(
             r"""
-| tstats count as events where index=`exec_health_idx` `exec_health_sc4s` earliest=-15m latest=now""",
+| tstats count as events where index=`exec_health_idx` `exec_health_syslog` earliest=-15m latest=now""",
             AREA_SC4S,
             "if(events>0, 2, null())",
             'events." syslog events in 15m"',
@@ -1269,16 +1269,42 @@ Q_HEC_FLOW = (Q_HEC_PARSE + r"""
 # ---------------------------------------------------------------------------
 
 Q_SC4S_TIME = r"""
-| tstats count as events where index=`exec_health_idx` `exec_health_sc4s` by _time span=5m sourcetype
+| tstats count as events where index=`exec_health_idx` `exec_health_syslog` by _time span=5m sourcetype
 | timechart span=5m sum(events) as events by sourcetype
 """.strip()
 
 Q_SC4S_HOSTS = r"""
-| tstats count as events where index=`exec_health_idx` `exec_health_sc4s` by host sourcetype
+| tstats count as events where index=`exec_health_idx` `exec_health_syslog` by host sourcetype
 | sort 0 -events
 | head 50
 | eval _color_rank=3
 """.strip()
+
+# Data source against ingestion path. Every event whose sourcetype or source looks like
+# syslog or SC4S is grouped by host and sourcetype and given the same ingestion path that
+# Data Topology shows. A source that is a file path or a Windows log can only have been read
+# by a forwarder or a local file input, so it is never a syslog message, whatever its
+# sourcetype says. The rest is judged by the path: SC4S or a syslog port is syslog, HEC or
+# Edge Processor is how SC4S and Edge deliver, and a forwarder (UF, HF) is not syslog.
+Q_SC4S_PATHS = (
+    "| tstats count as events where index=`exec_health_idx` `exec_health_sc4s` by host sourcetype source index\n"
+    + Q_TOPO_ENRICH
+    + "\n"
+    + Q_TOPO_CLASSIFY
+    + r"""
+| stats sum(events) as events, first(source) as source by host, sourcetype, ingest_method, file_src
+| eval syslog_path=case(
+    file_src=1, "NOT SYSLOG",
+    ingest_method="SC4S" OR ingest_method="Syslog", "SYSLOG",
+    ingest_method="HEC" OR ingest_method="Edge Processor", "HEC OR EDGE",
+    ingest_method="UF" OR ingest_method="UF (inferred)" OR ingest_method="HF" OR ingest_method="Local input", "NOT SYSLOG",
+    1=1, "UNCLEAR")
+| eval _color_rank=case(syslog_path="NOT SYSLOG", 1, syslog_path="UNCLEAR", 2, 1=1, 3)
+| sort 0 _color_rank, -events
+| head 300
+| table host, sourcetype, source, ingest_method, events, syslog_path, _color_rank
+""".rstrip()
+)
 
 Q_SC4S_ERRORS = ("search " + sc4s_scope() + r""" `exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped)
 | stats count as issues by host, sourcetype
@@ -1708,7 +1734,7 @@ Q_DQ_AI_REPLIES = r"""
 """
 
 
-APP_VERSION = "1.7.109"
+APP_VERSION = "1.7.112"
 
 
 # ---------------------------------------------------------------------------
@@ -2247,7 +2273,7 @@ ALERT_EDGE_UNHEALTHY = EDGE_UNHEALTHY_ROWS + r"""
 | sort 0 -queue_fill_pct
 | table host, problem, queue_fill_pct, export_errors_per_sec, events_in_eps, events_out_eps"""
 
-ALERT_SC4S_QUIET = r"""| tstats count, max(_time) as last_epoch where index=`exec_health_idx` `exec_health_sc4s` earliest=-24h latest=now by host, sourcetype
+ALERT_SC4S_QUIET = r"""| tstats count, max(_time) as last_epoch where index=`exec_health_idx` `exec_health_syslog` earliest=-24h latest=now by host, sourcetype
 | eval silent_sec=now()-last_epoch
 | where silent_sec>`exec_health_silence_sec`
 | eval silent_min=round(silent_sec/60, 0), last_seen=strftime(last_epoch, "%Y-%m-%d %H:%M:%S")
@@ -2456,8 +2482,8 @@ PAGE_ALERTS = [
     {
         "id": "sc4s_quiet", "title": "SC4S syslog source gone quiet", "area": "SC4S and Edge Processor",
         "scope": "Cloud and Enterprise",
-        "checks": "Host and sourcetype pairs that sent SC4S or syslog events in the last 24 hours but none for longer than the silence limit.",
-        "threshold": "This app's own rule. The limit is exec_health_silence_sec (default 3600 seconds). The SC4S filter is the exec_health_sc4s macro; set it to your exact sourcetypes if you know them.",
+        "checks": "Host and sourcetype pairs that sent syslog or SC4S events in the last 24 hours but none for longer than the silence limit. Events read from a file by a forwarder are not syslog and are not counted.",
+        "threshold": "This app's own rule. The limit is exec_health_silence_sec (default 3600 seconds). The filter is the exec_health_syslog macro: the exec_health_sc4s sourcetypes, minus any event whose source is a file path. Set the macros to your exact sourcetypes if you know them.",
         "docs": [DASH_SC4S],
         "search": ALERT_SC4S_QUIET, "cron": "*/15 * * * *", "earliest": "-24h", "latest": "now",
         "page_earliest": "-24h", "severity": "4",
@@ -2953,6 +2979,7 @@ def emit_catalog() -> None:
         "quarantine_rows": entry(Q_QUARANTINE_ROWS, "-7d@d", "now", count=200, timeout=120),
         "sc4s_time": entry(Q_SC4S_TIME, "-4h", "now", count=400),
         "sc4s_hosts": entry(Q_SC4S_HOSTS, "-4h", "now", count=100),
+        "sc4s_paths": entry(Q_SC4S_PATHS, "-24h", "now", count=300, timeout=150),
         "sc4s_errors": entry(Q_SC4S_ERRORS, "-4h", "now", count=100),
         "edge_summary": entry(Q_EDGE_SUMMARY, "-4h", "now", count=5),
         "edge_tp": entry(Q_EDGE_THROUGHPUT, "-4h", "now", count=100),

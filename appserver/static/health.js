@@ -79,12 +79,16 @@ var Health = (function () {
       note = document.createElement('div');
       note.id = 'cacheNote';
       note.className = 'cache-note';
-      document.body.appendChild(note);
+      note.setAttribute('role', 'status');
+      // At the top of the page, above the title, so it is read before any number on the page.
+      var page = document.querySelector('.page');
+      if (page) page.insertBefore(note, page.firstChild);
+      else document.body.insertBefore(note, document.body.firstChild);
     }
     var when = new Date(epoch * 1000);
     var sep = window.location.search ? '&' : '?';
-    note.innerHTML = 'Some panels are from the cache built at ' + esc(when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) +
-      '. <a href="' + esc(window.location.pathname + window.location.search + sep + 'live=1') + '">Run live</a>';
+    note.innerHTML = '<b>Cached data.</b> Some panels on this page were read from the cache built at ' + esc(when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) +
+      '. <a href="' + esc(window.location.pathname + window.location.search + sep + 'live=1') + '">Run live</a> to search everything fresh (slower).';
   }
 
   function query(name, params) {

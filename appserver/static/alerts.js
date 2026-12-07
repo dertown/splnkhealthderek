@@ -39,11 +39,45 @@
     return map[value] || value;
   }
 
-  function verdict(s) {
-    if (s.checked && s.count) return 'HAS RESULTS';
-    if (s.fired) return 'FIRED';
-    if (s.checked) return 'QUIET NOW';
-    return '';
+  // The card state. Colour is never the only signal: each state has its own dot shape and a text label.
+  //   issue   the check returns rows now. Red for error and severe alerts, amber for warning alerts.
+  //   recent  fired in the last 7 days; clear now, or not checked yet.
+  //   clear   checked just now and nothing is returned.
+  //   failed  the check could not run, so the card says so instead of looking fine.
+  var SEVERITY = { '3': 'Warning', '4': 'Error', '5': 'Severe' };
+
+  function severityName(alert) { return SEVERITY[String(alert.severity)] || 'Warning'; }
+
+  function cardState(alert) {
+    var s = stateOf(alert);
+    if (s.checked && s.count) {
+      var warn = Number(alert.severity) <= 3;
+      return { cls: warn ? 'issue warn' : 'issue bad', kind: warn ? 'late' : 'down', issue: true,
+        label: s.count + (s.count === 1 ? ' finding' : ' findings') + ' now · ' + severityName(alert) };
+    }
+    if (errors[alert.id]) return { cls: 'failed', kind: 'off', label: 'Check failed' };
+    if (s.fired) {
+      return { cls: 'recent', kind: 'low', recent: true,
+        label: (s.checked ? 'Clear now · ' : '') + 'fired ' + s.fired + (s.fired === 1 ? ' time' : ' times') + ' in 7 days' };
+    }
+    if (s.checked) return { cls: 'clear', kind: 'use', label: 'Clear now' };
+    return { cls: '', kind: '', label: '' };
+  }
+
+  // Who is affected: the first few names from the result rows, so the card says more than a count.
+  function affects(rows) {
+    var keys = ['host', 'index', 'token_label', 'token', 'entity', 'area', 'source', 'sourcetype', 'app', 'name'];
+    var first = (rows || [])[0] || {};
+    var key = keys.filter(function (k) { return first[k] !== undefined && first[k] !== ''; })[0];
+    if (!key) return '';
+    var seen = [];
+    rows.forEach(function (row) {
+      var v = row[key];
+      v = Array.isArray(v) ? v.join(', ') : String(v === undefined || v === null ? '' : v);
+      if (v && seen.indexOf(v) < 0) seen.push(v);
+    });
+    var shown = seen.slice(0, 3).join(', ');
+    return 'Affects ' + key.replace(/_/g, ' ') + ': ' + shown + (seen.length > 3 ? ' and ' + (seen.length - 3) + ' more' : '');
   }
 
   function resultTable(rows) {
@@ -82,18 +116,19 @@
 
   function card(alert) {
     var s = stateOf(alert);
-    var v = verdict(s);
+    var st = cardState(alert);
     var docs = alert.docs.map(function (d) {
       return '<a href="' + esc(d.url) + '" target="_blank" rel="noopener noreferrer">' + esc(d.title) + '</a>';
     }).join('<br>');
-    var hot = s.count > 0 || s.fired > 0;
-    var cls = 'alert-card' + (hot ? ' hot' : (s.enabled === 'ENABLED' ? ' on' : ''));
+    var cls = 'alert-card' + (st.cls ? ' ' + st.cls : '');
     var html = '<details class="' + cls + '" id="card_' + esc(alert.id) + '" data-id="' + esc(alert.id) + '"'
       + (opened[alert.id] ? ' open' : '') + '>';
     html += '<summary><span class="alert-title">' + esc(alert.title) + '</span><span class="alert-pills">'
+      + (st.kind ? Health.chip(st.kind, st.label) : '')
       + (alert.agent && alert.agent.length && alert.agent[0] !== '*' ? '<span class="pill link">Also in the agent</span>' : '')
-      + Health.pill(s.enabled === 'ENABLED' ? 'ON' : (s.enabled === 'DISABLED' ? 'OFF' : s.enabled)) + (v ? ' ' + Health.pill(v) : '') + '</span>'
-      + '<span class="alert-sum">' + esc(firstSentence(alert.checks)) + '</span></summary>';
+      + Health.pill(s.enabled === 'ENABLED' ? 'ON' : (s.enabled === 'DISABLED' ? 'OFF' : s.enabled)) + '</span>'
+      + '<span class="alert-sum">' + esc(firstSentence(alert.checks)) + '</span>'
+      + (st.issue ? '<span class="alert-affects">' + esc(affects(results[alert.id])) + '</span>' : '') + '</summary>';
     html += '<div class="alert-body">';
     html += '<dl class="alert-facts">'
       + '<dt>Checks</dt><dd>' + esc(alert.checks) + '</dd>'
@@ -127,13 +162,63 @@
     var s = stateOf(alert);
     var q = (document.getElementById('find').value || '').toLowerCase().trim();
     if (q && (alert.title + ' ' + alert.area + ' ' + alert.checks + ' ' + (alert.agent || []).join(' ')).toLowerCase().indexOf(q) < 0) return false;
+    if (f === 'issues') return cardState(alert).issue;
     if (f === 'results') return s.count > 0 || s.fired > 0;
     if (f === 'enabled') return s.enabled === 'ENABLED';
     if (f === 'disabled') return s.enabled !== 'ENABLED';
     return true;
   }
 
+  // The answer first: does anything need a person right now, and which alerts.
+  function paintVerdict() {
+    var el = document.getElementById('alertVerdict');
+    if (!el) return;
+    var issues = ALERTS.filter(function (a) { return cardState(a).issue; });
+    var checked = ALERTS.filter(function (a) { return stateOf(a).checked; }).length;
+    var failed = ALERTS.filter(function (a) { return errors[a.id]; }).length;
+    var severe = issues.some(function (a) { return Number(a.severity) >= 4; });
+    var tone, head, body = '';
+    if (issues.length) {
+      tone = severe ? 'bad' : 'warn';
+      head = issues.length + (issues.length === 1 ? ' alert has' : ' alerts have') + ' findings right now.';
+      body = '<p class="jumps">' + issues.map(function (a) {
+        var st = cardState(a);
+        return '<button type="button" class="jump ' + st.cls.replace('issue ', '') + '" data-jump="' + esc(a.id) + '">' + Health.dot(st.kind) + esc(a.title) + '</button>';
+      }).join('') + '</p>';
+    } else if (!checked) {
+      tone = '';
+      head = 'Not checked yet.';
+      body = '<p>Alerts that fired in the last 7 days are checked for you. Press <b>Check all now</b> to look at the rest.</p>';
+    } else if (checked < ALERTS.length) {
+      tone = 'ok';
+      head = 'No findings in the ' + checked + (checked === 1 ? ' alert' : ' alerts') + ' checked so far.';
+      body = '<p>' + (ALERTS.length - checked) + ' not checked yet. Press <b>Check all now</b> to look at them.</p>';
+    } else {
+      tone = 'ok';
+      head = 'All ' + ALERTS.length + ' alerts checked. Nothing is firing now.';
+    }
+    if (failed) body += '<p>' + failed + ' check' + (failed === 1 ? '' : 's') + ' could not run. Open the card marked <b>Check failed</b> for the reason.</p>';
+    el.innerHTML = '<div class="verdict ' + tone + '" role="status"><p><b>' + esc(head) + '</b></p>' + body + '</div>';
+    Array.prototype.forEach.call(el.querySelectorAll('[data-jump]'), function (btn) {
+      btn.addEventListener('click', function () { jumpTo(btn.getAttribute('data-jump')); });
+    });
+  }
+
+  function jumpTo(id) {
+    var alert = byId(id);
+    if (!alert) return;
+    if (!visible(alert)) {
+      document.getElementById('filter').value = 'all';
+      document.getElementById('find').value = '';
+    }
+    opened[id] = true;
+    paint();
+    var card = document.getElementById('card_' + id);
+    if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
   function paintStats() {
+    paintVerdict();
     var enabled = 0, fired = 0, withRows = 0, checked = 0;
     ALERTS.forEach(function (a) {
       var s = stateOf(a);
@@ -166,8 +251,12 @@
     if (!ALERTS.length) { el.innerHTML = '<p class="note error">alerts_catalog.js did not load.</p>'; return; }
     el.innerHTML = shown.length ? groups(shown).map(function (g) {
       var on = g.items.filter(function (a) { return stateOf(a).enabled === 'ENABLED'; }).length;
+      var hit = g.items.filter(function (a) { return cardState(a).issue; });
+      var bad = hit.length;
+      var flagKind = hit.some(function (a) { return Number(a.severity) >= 4; }) ? 'down' : 'late';
       return '<div class="alert-group"><h3 class="group-title">' + esc(g.name)
-        + '<span class="group-count">' + g.items.length + (g.items.length === 1 ? ' alert' : ' alerts') + ' · ' + on + ' turned on</span></h3>'
+        + '<span class="group-count">' + g.items.length + (g.items.length === 1 ? ' alert' : ' alerts') + ' · ' + on + ' turned on</span>'
+        + (bad ? '<span class="group-flag">' + Health.chip(flagKind, bad + ' with findings') + '</span>' : '') + '</h3>'
         + g.items.map(card).join('') + '</div>';
     }).join('') : '<p class="note">No alert matches this filter.</p>';
     Array.prototype.forEach.call(el.querySelectorAll('details.alert-card'), function (d) {

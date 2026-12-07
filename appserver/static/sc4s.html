@@ -3,60 +3,58 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.109">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.112">
 </head>
 <body>
 <div class="page">
   <div class="hero">
     <h1>SC4S Syslog &amp; Edge/Ingest Processors</h1>
-    <p class="tagline">Syslog volume per source, and Edge Processor traffic in against traffic out. Filter efficiency is the share of events that do not leave the processor.</p>
-    <div class="hero-meta"><a id="home" href="#">Executive Overview</a></div>
+    <p class="tagline">Is the syslog really arriving as syslog, and is the Edge Processor passing it on? The first check compares each syslog data source with the way it was ingested, so a file read by a Universal Forwarder is not mistaken for a syslog message. The rest of the page shows how much syslog is arriving and whether the Edge Processor is keeping up.</p>
+    <div class="hero-meta"><a id="home" href="#">Executive Overview</a><span>·</span><a href="#path">Syslog path check</a><span>·</span><a href="#volume">Syslog volume</a><span>·</span><a href="#edgeGroup">Edge Processor</a><span>·</span><a href="#blockedGroup">Blocked queues</a></div>
   </div>
-  <div class="stats-row" id="stats"></div>
+
+  <h2 class="page-group" id="path">Is the syslog really arriving as syslog?</h2>
+  <div id="pathVerdict" aria-live="polite"><div class="verdict"><p><b>Comparing each syslog data source with its ingestion path…</b></p><p>This reads the same forwarder evidence as Data Topology, so it can take a minute.</p></div></div>
+  <div id="pathBar"></div>
+  <div class="section">
+    <h2 class="section-title" data-help="Every host and sourcetype whose sourcetype or source looks like syslog or SC4S, over the last 24 hours, with the ingestion path Data Topology gives it. A source that is a file path or a Windows log can only have been read by a forwarder or a local file input, so it is Not syslog whatever its sourcetype says. SC4S or a syslog port is From syslog. HEC and Edge Processor are how SC4S and Edge deliver, so they are accepted. A universal or heavy forwarder is Not syslog. Anything the evidence cannot settle is Unclear. The ingestion path is inferred from forwarder connection logs, file paths, and ports, so Unclear is honest rather than a failure.">Data source vs ingestion path</h2>
+    <p class="section-sub">Data source is the sourcetype and source of the events. Ingestion path is how they got into Splunk. They should agree: syslog should arrive over a syslog port, SC4S, HEC, or Edge Processor, never as a file read by a forwarder.</p>
+    <div class="controls">
+      <div class="seg-toggle" role="group" aria-label="Which sources to list">
+        <button class="btn secondary on" id="showCheck" type="button">Needs a look</button>
+        <button class="btn secondary" id="showAllPaths" type="button">All sources</button>
+      </div>
+      <span class="note" id="pathNote"></span>
+    </div>
+    <div id="pathTable"><p class="note">Loading.</p></div>
+  </div>
+
+  <h2 class="page-group" id="volume">How much syslog is arriving?</h2>
+  <p class="section-sub">These panels count only data that did not come from a file, so forwarder-read syslog files listed above are left out.</p>
   <div class="two">
-    <div class="section"><h2 class="section-title" data-help="How much syslog SC4S received over the last few hours.">SC4S / syslog events</h2><div id="sc4s"></div></div>
-    <div class="section"><h2 class="section-title" data-help="How much of that data reached the indexers. A gap between the two charts is data that did not get indexed.">Events reaching indexers</h2><div id="indexed"></div></div>
+    <div class="section"><h2 class="section-title" data-help="How much syslog arrived as syslog over the last few hours, by sourcetype. Events read from a file are not counted.">Syslog events by sourcetype</h2><div id="sc4s"></div></div>
+    <div class="section"><h2 class="section-title" data-help="How much of all data reached the indexers. A gap between this and the syslog chart is data that did not get indexed.">All events reaching indexers</h2><div id="indexed"></div></div>
   </div>
   <div class="two">
-    <div class="section"><h2 class="section-title" data-help="Syslog volume by the host or address that sent it.">Events per syslog source</h2><div id="hosts"></div></div>
+    <div class="section"><h2 class="section-title" data-help="Syslog volume by the host or address that sent it. Events read from a file are not counted.">Events per syslog source</h2><div id="hosts"></div></div>
     <div class="section"><h2 class="section-title" data-help="Errors SC4S wrote to its own logs.">SC4S issues</h2><div id="errors"></div></div>
   </div>
+
+  <h2 class="page-group" id="edgeGroup">Is the Edge Processor passing data on?</h2>
+  <div id="edgeVerdict" aria-live="polite"></div>
+  <div class="stats-row" id="stats"></div>
+  <p class="section-sub">The Edge Processor panels read the processor's own metrics and logs. They describe the processor, not individual messages, so there is no data source to compare with an ingestion path here. Messages that passed through an Edge Processor are labelled Edge Processor on Data Topology.</p>
   <div class="section"><h2 class="section-title" data-help="Events that entered the Edge Processor against events that left it. The share that does not leave is what the processor filtered.">Edge Processor in vs out</h2><div id="edge"></div></div>
   <div class="two">
     <div class="section"><h2 class="section-title" data-help="How full the Edge Processor queues are, and errors while exporting data onward.">Edge queue fill and export errors</h2><div id="queue"></div></div>
     <div class="section"><h2 class="section-title" data-help="Log lines from Edge Processor and ingest actions.">Edge / ingest logs</h2><div id="logs"></div></div>
   </div>
+
+  <h2 class="page-group" id="blockedGroup">Is anything blocked?</h2>
   <div class="section"><h2 class="section-title" data-help="Ingestion queues that are blocked. A blocked queue stops data from moving.">Blocked ingestion queues</h2><div id="blocked"></div></div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.109"></script>
-<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.109"></script>
-<script>
-(function () {
-  Health.link('home', 'executive_overview');
-  function series(rows) {
-    return Object.keys(rows[0] || {}).filter(function (key) { return key !== '_time' && key !== '_span' && key.charAt(0) !== '_'; }).slice(0, 6);
-  }
-  Promise.all([
-    Health.query('edge_summary'), Health.query('sc4s_time'), Health.query('indexed'), Health.query('sc4s_hosts'),
-    Health.query('sc4s_errors'), Health.query('edge_tp'), Health.query('edge_queue'), Health.query('edge_logs'), Health.query('ingest_actions')
-  ]).then(function (res) {
-    var edge = res[0][0] || {};
-    Health.stats(document.getElementById('stats'), [
-      { val: edge.events_in_eps || '0', lbl: 'Edge events in / sec' },
-      { val: edge.events_out_eps || '0', lbl: 'Edge events out / sec' },
-      { val: (edge.filter_efficiency_pct || '0') + '%', lbl: 'Filter efficiency' },
-      { val: edge.bytes_in_mbps || '0', lbl: 'Edge MB/s in' }
-    ]);
-    Charts.line(document.getElementById('sc4s'), res[1], '_time', series(res[1]));
-    Charts.line(document.getElementById('indexed'), res[2], '_time', series(res[2]));
-    Health.table(document.getElementById('hosts'), res[3]);
-    Health.table(document.getElementById('errors'), res[4]);
-    Health.table(document.getElementById('edge'), res[5]);
-    Health.table(document.getElementById('queue'), res[6]);
-    Health.table(document.getElementById('logs'), res[7]);
-    Charts.line(document.getElementById('blocked'), res[8], '_time', series(res[8]));
-  }).catch(function (error) { Health.fail(document.getElementById('stats'), error); });
-})();
-</script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/sc4s.js?v=1.7.112"></script>
 </body>
 </html>
