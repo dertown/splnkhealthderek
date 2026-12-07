@@ -5,7 +5,7 @@
     "id": {
       "group": null,
       "name": "splunk_exec_health",
-      "version": "1.7.106"
+      "version": "1.7.109"
     },
     "author": [
       {
@@ -15,7 +15,7 @@
       }
     ],
     "releaseDate": "2026-12-06",
-    "description": "Executive-level Splunk infrastructure health plus the Derek+ Data Quality Agent: learned thresholds, tool-based investigation, playbook hypotheses, and human-approved fixes.",
+    "description": "Executive-level Splunk infrastructure health plus the Splunk IQ Data Quality Agent: learned thresholds, tool-based investigation, playbook hypotheses, and human-approved fixes.",
     "classification": {
       "intendedAudience": "IT",
       "categories": ["IT Operations", "Utility"],

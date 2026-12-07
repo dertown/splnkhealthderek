@@ -708,6 +708,16 @@ def sc4s_scope(earliest: str = "") -> str:
     )
 
 
+# One row per Edge Processor host that is unhealthy right now: export errors, a queue
+# 80% full or more, or events coming in with none going out. The agent finding and
+# the Edge Processor alert both read this, so they cannot disagree.
+EDGE_UNHEALTHY_ROWS = r"""| mstats max(queue_size_bytes) as queue_size_bytes, max(queue_max_bytes) as queue_max_bytes, rate_sum(export_destination_errors_total) as export_errors_per_sec, rate_sum(processor_events_in_total) as events_in_eps, rate_sum(processor_events_out_total) as events_out_eps where `exec_health_edge_mstats` earliest=-15m latest=now by host
+| eval queue_fill_pct=if(queue_max_bytes>0, round(queue_size_bytes/queue_max_bytes*100, 1), null())
+| eval export_errors_per_sec=round(coalesce(export_errors_per_sec, 0), 3)
+| eval events_in_eps=round(coalesce(events_in_eps, 0), 2), events_out_eps=round(coalesce(events_out_eps, 0), 2)
+| where export_errors_per_sec>0 OR queue_fill_pct>=80 OR (events_in_eps>0 AND events_out_eps=0)"""
+
+
 def dq_agent_findings_core() -> str:
     """Diagnose Splunk Health traffic lights vs learned baselines.
 
@@ -740,8 +750,11 @@ def dq_agent_findings_core() -> str:
 | append [
     | tstats count as events where index=`exec_health_idx` earliest=-8d@h latest=@h by _time span=1h index
     | appendpipe [
+    | eval hour=strftime(_time, "%H")
+    | eventstats count(eval(_time<relative_time(now(), "@h"))) as same_hour_samples by index hour
     | streamstats window=168 current=f avg(events) as ma_7d by index
     | where _time >= relative_time(now(), "-1h@h") AND _time < relative_time(now(), "@h")
+    | where same_hour_samples<`exec_health_season_samples`
     | eval drop_pct=if(ma_7d>0, round(((ma_7d-events)/ma_7d)*100, 1), 0)
     | where drop_pct >= `exec_health_drop_red_pct` AND ma_7d>10
     | eval issue="Index volume below 7-day moving average", severity="RED", entity=index, evidence="last_hour="+tostring(events)+", ma_7d="+tostring(round(ma_7d,0))+", drop_pct="+tostring(drop_pct)+"%", suggested_fix="Confirm whether this index was expected to be quiet (maintenance, source retirement). If not, check the last forwarder or HEC route that writes here. Macro exec_health_idx can be narrowed after review.", fix_type="runbook_index", proposed_config="optional: Settings > Search macros > exec_health_idx", action="Review"
@@ -819,11 +832,7 @@ def dq_agent_findings_core() -> str:
     | table issue, severity, entity, evidence, suggested_fix, fix_type, proposed_config, action
 ]
 | append [
-    | mstats max(queue_size_bytes) as queue_size_bytes, max(queue_max_bytes) as queue_max_bytes, rate_sum(export_destination_errors_total) as export_errors_per_sec, rate_sum(processor_events_in_total) as events_in_eps, rate_sum(processor_events_out_total) as events_out_eps where `exec_health_edge_mstats` earliest=-15m latest=now by host
-    | eval queue_fill_pct=if(queue_max_bytes>0, round(queue_size_bytes/queue_max_bytes*100, 1), null())
-    | eval export_errors_per_sec=round(coalesce(export_errors_per_sec, 0), 3)
-    | eval events_in_eps=round(coalesce(events_in_eps, 0), 2), events_out_eps=round(coalesce(events_out_eps, 0), 2)
-    | where export_errors_per_sec>0 OR queue_fill_pct>=80 OR (events_in_eps>0 AND events_out_eps=0)
+""" + textwrap.indent(EDGE_UNHEALTHY_ROWS, "    ") + r"""
     | eval issue="Edge / Ingest Processor queue or export unhealthy", severity="RED", entity=host, evidence="queue_fill_pct="+tostring(queue_fill_pct)+", export_errors_per_sec="+tostring(export_errors_per_sec)+", in_eps="+tostring(events_in_eps)+", out_eps="+tostring(events_out_eps), suggested_fix="Inspect Edge pipelines for a blocked destination or a filter that drops everything. Do not clear the queue from this dashboard.", fix_type="runbook_edge", proposed_config="none — human repairs the processor pipeline", action="Review"
     | head 15
     | table issue, severity, entity, evidence, suggested_fix, fix_type, proposed_config, action
@@ -979,7 +988,8 @@ Q_PHONE_HOME = (liveness_head("host=$host_filter$") + r"""
 | eval data_age=tostring(data_age_sec, "duration"), heartbeat_age=tostring(heartbeat_age_sec, "duration")
 """ + LIVENESS_STATE + r"""
 | eval _color_rank=case(state="HOST DOWN" OR state="DATA SILENT" OR state="HEARTBEAT ONLY", 1, state="DELAYED", 2, 1=1, 3)
-| table host, last_data_received, last_internal_heartbeat, data_age, heartbeat_age, state, _color_rank
+| eval _heartbeat_sec=heartbeat_age_sec, _data_sec=data_age_sec
+| table host, last_data_received, last_internal_heartbeat, data_age, heartbeat_age, state, _heartbeat_sec, _data_sec, _color_rank
 | sort _color_rank, host
 """).strip()
 
@@ -995,7 +1005,8 @@ Q_STATE_COUNTS = host_state_counts("host=$host_filter$")
 HEARTBEAT_VIEW = r"""
 | eval usual_gap=tostring(typical_gap, "duration"), current=tostring(current_gap, "duration"), bound=if(isnotnull(bound_sec), tostring(bound_sec, "duration"), "n/a")
 | eval _color_rank=case(heartbeat_band="QUIET", 1, heartbeat_band="LEARNING", 2, 1=1, 3)
-| table host, usual_gap, current, bound, samples, heartbeat_band, _color_rank
+| eval _usual_sec=typical_gap, _current_sec=current_gap, _bound_sec=bound_sec
+| table host, usual_gap, current, bound, samples, heartbeat_band, _usual_sec, _current_sec, _bound_sec, _color_rank
 | sort _color_rank, host
 """
 
@@ -1006,6 +1017,20 @@ HOST_SEASON_VIEW = r"""
 """
 
 Q_HEARTBEAT_LEARNED = heartbeat_learned_core("host=$host_filter$") + HEARTBEAT_VIEW
+
+# One row per host for the heartbeat strips on Host Heartbeat: how many _internal events
+# the host sent in each 15-minute bucket over the last 24 hours, for the 12 hosts that have
+# been quiet longest. The page draws a cell per bucket: none is a gap, far below the host's
+# own median is a low heartbeat, anything else is a normal one.
+Q_HEARTBEAT_STRIPS = r"""
+| tstats count where index=_internal host=$host_filter$ earliest=-24h@m latest=now by host _time span=15m
+| sort 0 host _time
+| stats list(_time) as beat_times, list(count) as beat_counts, min(_time) as first_beat, max(_time) as last_beat, median(count) as typical_count, count as buckets by host
+| eval age_sec=round(now()-last_beat, 0)
+| sort 0 -age_sec
+| head 12
+| table host, first_beat, last_beat, age_sec, typical_count, buckets, beat_times, beat_counts
+""".strip()
 
 Q_HOST_SEASON = season_core("host", "host=$host_filter$") + HOST_SEASON_VIEW
 
@@ -1137,7 +1162,7 @@ Q_DQ_AGENT_FINDINGS = dq_agent_findings_core() + r"""
 | eval cfg_cmd=substr(replace(replace(replace(coalesce(cfg_cmd, "none"), "\|", " [pipe] "), "`", " "), "\$", " "), 1, 300)
 | eval cfg_search=substr(replace(replace(replace(coalesce(cfg_search, "none"), "\|", " [pipe] "), "`", " "), "\$", " "), 1, 500)
 """ + "\n| eval cfg_sample=replace(cfg_sample, \"\\\"\", \" \")\n| eval cfg_cmd=replace(cfg_cmd, \"\\\"\", \" \")\n| eval cfg_search=replace(cfg_search, \"\\\"\", \" \")\n" + r"""
-| eval ai_brief="Role: Derek+ Health Agent. Goal: diagnose Splunk infrastructure health (instance features, ingestion, silent hosts, search CPU, HEC, SC4S, Edge) and propose fixes. Hard constraint: do not apply changes; a human must approve. Issue: "+coalesce(issue, "unknown")+". Entity: "+coalesce(entity, "unknown")+". Evidence: "+coalesce(evidence, "none")+". Forwarder type: "+coalesce(tool_fwdType, "unknown")+". Connection: "+coalesce(tool_conn, "unknown")+". Recent _internal errors: "+coalesce(tostring(tool_err_count), "0")+" ("+coalesce(tool_err_component, "none")+"). Playbook: "+coalesce(playbook_name, "none")+". Likely cause: "+coalesce(likely_cause, "unknown")+". Suggested fix: "+coalesce(suggested_fix, "none")+". Splunk Web: "+coalesce(splunk_web_path, "n/a")+". Sample config to validate: "+cfg_sample+". Host check to validate: "+cfg_cmd+". Splunk check to validate: "+cfg_search+". In the sample and the checks, [pipe] stands for the pipe character. Reply in under 400 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use the headings the answer needs, including a root cause, a confidence, and numbered admin steps. Then validate the sample config and both checks: say whether each would confirm this issue and is safe to hand to an admin. End with exactly three lines and nothing after them. SAMPLE_CHECK: pass or fail, then a short reason. FIX_CHECK: pass or fail, then a short reason. SUPPORT_TICKET: yes or no, then a short reason. Use SUPPORT_TICKET yes only when the next step is to open a Splunk support ticket. Do not request secrets or HEC token values."
+| eval ai_brief="Role: Splunk IQ Health Agent. Goal: diagnose Splunk infrastructure health (instance features, ingestion, silent hosts, search CPU, HEC, SC4S, Edge) and propose fixes. Hard constraint: do not apply changes; a human must approve. Issue: "+coalesce(issue, "unknown")+". Entity: "+coalesce(entity, "unknown")+". Evidence: "+coalesce(evidence, "none")+". Forwarder type: "+coalesce(tool_fwdType, "unknown")+". Connection: "+coalesce(tool_conn, "unknown")+". Recent _internal errors: "+coalesce(tostring(tool_err_count), "0")+" ("+coalesce(tool_err_component, "none")+"). Playbook: "+coalesce(playbook_name, "none")+". Likely cause: "+coalesce(likely_cause, "unknown")+". Suggested fix: "+coalesce(suggested_fix, "none")+". Splunk Web: "+coalesce(splunk_web_path, "n/a")+". Sample config to validate: "+cfg_sample+". Host check to validate: "+cfg_cmd+". Splunk check to validate: "+cfg_search+". In the sample and the checks, [pipe] stands for the pipe character. Reply in under 400 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use the headings the answer needs, including a root cause, a confidence, and numbered admin steps. Then validate the sample config and both checks: say whether each would confirm this issue and is safe to hand to an admin. End with exactly three lines and nothing after them. SAMPLE_CHECK: pass or fail, then a short reason. FIX_CHECK: pass or fail, then a short reason. SUPPORT_TICKET: yes or no, then a short reason. Use SUPPORT_TICKET yes only when the next step is to open a Splunk support ticket. Do not request secrets or HEC token values."
 | eval ai_brief=replace(replace(replace(replace(ai_brief, "\|", " [pipe] "), "`", " "), "\$", " "), "[\r\n]+", " ")
 """ + "\n| eval ai_brief=replace(ai_brief, \"\\\"\", \" \")\n| eval ai_brief=substr(ai_brief, 1, 5800)\n" + r"""
 | eval _color_rank=case(status!="open", 3, severity="RED", 1, severity="YELLOW", 2, 1=1, 3)
@@ -1150,7 +1175,7 @@ search `exec_health_hec_metrics`
 | `exec_health_hec_normalize`
 | stats sum(hec_events) as events, dc(token) as tokens, sum(hec_bytes) as bytes
 | fillnull value=0 events, tokens, bytes
-| eval events_per_sec=round(events/3600, 1)
+| eval events_per_sec=round(events/14400, 1)
 | eval gb=round(bytes/1024/1024/1024, 3)
 """.strip()
 
@@ -1390,7 +1415,7 @@ Q_DQ_SAMPLE_LOOKUP = r"""
 """
 
 
-# AI provider SPL shared by every search that reads the saved config or calls derekaiping.
+# AI provider SPL shared by every search that reads the saved config or calls splunkiqai.
 # The saved KV row wins; until the UI saves one, the exec_health_ai_* macros apply.
 AI_CFG_LOOKUP = r"""| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at"""
 AI_CFG_DEFAULTS = r"""| eval _updated=coalesce(tostring(updated_at), "0")
@@ -1444,13 +1469,13 @@ def ai_text_ask(brief: str) -> str:
         AI_PROVIDER_ENDPOINT,
         "| eval ai_brief=" + brief,
         "| eval is_ping=0",
-        "| derekaiping",
+        "| splunkiqai",
         AI_TEXT_REPLY,
     ))
 
 Q_DQ_AI_CFG_ROW = (r"""
 | makeresults
-| eval stanza="default", mode="off", provider="none", model="none", endpoint="none", api_key="none", inbox_index="_internal", inbox_sourcetype="derek_health_ai_unconfigured", updated_by="system", updated_at="0", note="seed", _seed=1
+| eval stanza="default", mode="off", provider="none", model="none", endpoint="none", api_key="none", inbox_index="_internal", inbox_sourcetype="splunk_iq_ai_unconfigured", updated_by="system", updated_at="0", note="seed", _seed=1
 | inputlookup append=true dq_agent_ai_config
 | eval stanza=coalesce(stanza, "default")
 | eval _seed=coalesce(_seed, 0)
@@ -1462,7 +1487,7 @@ Q_DQ_AI_CFG_ROW = (r"""
 | head 1
 """ + AI_CFG_DEFAULTS + r"""
 | eval inbox_index=coalesce(inbox_index, "_internal")
-| eval inbox_sourcetype=coalesce(inbox_sourcetype, "derek_health_ai_unconfigured")
+| eval inbox_sourcetype=coalesce(inbox_sourcetype, "splunk_iq_ai_unconfigured")
 """).strip()
 
 
@@ -1481,14 +1506,14 @@ Q_DQ_AI_ASK_WRITE = r"""
 | eval actor="human_dashboard", requested_at=strftime(now(), "%Y-%m-%d %H:%M:%S")
 | eval entity=if(entity="" OR isnull(entity), "none", entity)
 | eval issue=if(issue="" OR isnull(issue), "none", issue)
-| eval ai_brief=if(isnull(ai_brief) OR len(ai_brief)<60, "Role: Derek+ Health Agent. Diagnose this Splunk health finding and propose a fix. A human must approve any change. Issue: ".issue.". Entity: ".entity.". Reply in under 400 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and include a root cause, a confidence, and numbered admin steps. Then end with exactly three lines and nothing after them. SAMPLE_CHECK: pass or fail, then a short reason. FIX_CHECK: pass or fail, then a short reason. SUPPORT_TICKET: yes or no, then a short reason. Do not request secrets or HEC token values.", ai_brief)
+| eval ai_brief=if(isnull(ai_brief) OR len(ai_brief)<60, "Role: Splunk IQ Health Agent. Diagnose this Splunk health finding and propose a fix. A human must approve any change. Issue: ".issue.". Entity: ".entity.". Reply in under 400 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and include a root cause, a confidence, and numbered admin steps. Then end with exactly three lines and nothing after them. SAMPLE_CHECK: pass or fail, then a short reason. FIX_CHECK: pass or fail, then a short reason. SUPPORT_TICKET: yes or no, then a short reason. Do not request secrets or HEC token values.", ai_brief)
 """.rstrip() + RECUR_HISTORY + r"""
 | eval ai_brief=if(recurring="RECURRING", ai_brief." This problem is recurring. An AI suggestion for it was first saved at ".coalesce(first_suggested_at, "an earlier date").". Most recent earlier suggestion, from ".coalesce(previous_at, "an earlier date").": ".substr(coalesce(previous_suggestion, "none"), 1, 1500)." Say why that fix may not have held and what to do differently.", ai_brief)
 """.rstrip() + DECISION_STATUS + r"""
 | eval ai_brief=if(reopened=1, ai_brief." A person recorded the decision ".coalesce(rec_decision, "none")." on this problem at ".coalesce(rec_decided_at, "an earlier date")." and it is still happening.", ai_brief)
 | eval recurring=if(reopened=1, "RECURRING", recurring)
 | eval is_ping=0
-| derekaiping
+| splunkiqai
 | eval status=if(ai_result="replied", "replied", "failed")
 | eval note=if(ai_result="replied", "ask_ai_provider", "ask failed".if(coalesce(ai_http, "")!="", " (HTTP ".ai_http.")", "").": ".if(coalesce(ai_error, "")="", "no reply", ai_error))
 | eval reply=if(ai_result="replied", ai_reply, "none")
@@ -1520,7 +1545,7 @@ Q_DQ_AI_TICKET = r"""
 """ + AI_PROVIDER_ENDPOINT + r"""
 | eval ai_brief="Write a Splunk Support ticket a person can copy and paste. Use only the facts below. Do not invent counts, dates, host names, or searches. If a number or date is not in the facts, write not measured. Do not include secrets, certificates, or HEC token values. Reply with only the markdown below, and put each heading on its own line. For Estate evidence and Measured effect, fill the parentheses with the collection method, the date, and the count. Under Estate evidence, include one sample search when the facts contain a check search; otherwise write No sample search applies. Facts: "+facts+". Ticket: ## Subject. ## Environment. ## Summary. ## Estate evidence (how it was collected, date, count). ## Measured effect (what was measured, time window, how many items). ## Documentation we relied on. ## Questions for Splunk. ## Impact. ## What we have not verified."
 | eval is_ping=0
-| derekaiping
+| splunkiqai
 | eval ticket=if(ai_result="replied", ai_reply, "none")
 | eval ticket_error=if(ai_result="replied", "none", coalesce(ai_error, "no reply"))
 | fields - api_key
@@ -1578,7 +1603,7 @@ Q_DQ_AI_SAVE_CONFIG = r"""
 | eval endpoint=coalesce(default_endpoint, prev_endpoint, "none")
 """ + AI_ANTHROPIC_FIX + r"""
 | eval inbox_index=coalesce(prev_inbox, "main")
-| eval inbox_sourcetype=coalesce(prev_st, "derek_health_ai")
+| eval inbox_sourcetype=coalesce(prev_st, "splunk_iq_ai")
 | eval updated_by="human_dashboard", updated_at=strftime(now(), "%Y-%m-%d %H:%M:%S"), note="ui_config"
 | table _key, stanza, mode, provider, model, endpoint, api_key, key_len, inbox_index, inbox_sourcetype, updated_by, updated_at, note
 | appendpipe [
@@ -1593,7 +1618,7 @@ Q_DQ_AI_SAVE_CONFIG = r"""
 | table updated_at, provider, model, key_state, mode, _color_rank
 """
 
-# After SAVE, sends one short ping straight to the provider with the derekaiping
+# After SAVE, sends one short ping straight to the provider with the splunkiqai
 # command (Python, runs on the search head) and records PASS/FAIL in dq_agent_ai_requests.
 Q_DQ_AI_CONN_WRITE = r"""
 | makeresults
@@ -1613,7 +1638,7 @@ Q_DQ_AI_CONN_WRITE = r"""
 | eval requested_at=strftime(now(), "%Y-%m-%d %H:%M:%S")
 | eval ai_brief="Connection test. Reply with the single word PONG."
 | eval is_ping=1
-| derekaiping
+| splunkiqai
 | eval status=if(ai_result="replied", "replied", "failed")
 | eval note=if(ai_result="replied", "connection_test ok", "connection_test failed: ".coalesce(ai_error, "no reply"))
 | eval reply=if(ai_result="replied", ai_reply, "none")
@@ -1683,7 +1708,7 @@ Q_DQ_AI_REPLIES = r"""
 """
 
 
-APP_VERSION = "1.7.106"
+APP_VERSION = "1.7.109"
 
 
 # ---------------------------------------------------------------------------
@@ -1715,12 +1740,9 @@ SS_HEC_SILENCE = hec_state_core() + r"""
 | table token, token_label, owner, baseline_eps, recent_events, silent_minutes
 """
 
-SS_DATA_SILENT = (liveness_head("earliest=-24h latest=now") + r"""
-| eval state=case(isnull(last_data) AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "HEARTBEAT ONLY", data_age_sec > `exec_health_silence_sec` AND heartbeat_age_sec < `exec_health_heartbeat_sec`, "DATA SILENT", 1=1, "OK")
-| where state="DATA SILENT" OR state="HEARTBEAT ONLY"
-| eval last_data_received=strftime(last_data, "%Y-%m-%d %H:%M:%S"), last_internal_heartbeat=strftime(last_heartbeat, "%Y-%m-%d %H:%M:%S")
-| table host, last_data_received, last_internal_heartbeat, data_age_sec, heartbeat_age_sec, state
-""").strip()
+SS_AGENT_DIGEST = Q_DQ_AGENT_FINDINGS + """
+| where status="open"
+| table severity, issue, entity, evidence, suggested_fix, playbook_name, confidence"""
 
 # Shared alert settings. Per-entity alerts use digest_mode=0 because Splunk only
 # applies alert.suppress.fields to per-result alerting.
@@ -1742,81 +1764,10 @@ SS_COMMON = [
     ("display.page.search.tab", "statistics"),
 ]
 
-SAVED_SEARCHES = [
-    (
-        "Exec Health - Ingestion below predicted lower bound",
-        SS_INGESTION,
-        "Fires when the last complete hour of indexed volume falls below the predict() 95% lower bound over the previous 7 days. Runs hourly (each run scores the hour that just closed), so weekend/after-hours seasonality is expected rather than flagged.",
-        [
-            ("cron_schedule", "7 * * * *"),
-            ("dispatch.earliest_time", "-7d@h"),
-            ("dispatch.latest_time", "@h"),
-            ("alert.digest_mode", "1"),
-            ("alert.severity", "4"),
-            ("alert.suppress.period", "1h"),
-        ],
-    ),
-    (
-        "Exec Health - Host volume 2-sigma drop",
-        SS_HOST_DROP,
-        "Per-host volume in the latest complete 15-minute bucket vs that host's prior 24 hours (zero-filled, so a host that drops to 0 events is caught). Alerts when volume is more than exec_health_sigma standard deviations below the host mean.",
-        [
-            ("cron_schedule", "*/15 * * * *"),
-            ("dispatch.earliest_time", "-25h@m"),
-            ("dispatch.latest_time", "@m"),
-            ("alert.digest_mode", "0"),
-            ("alert.severity", "4"),
-            ("alert.suppress.fields", "host"),
-            ("alert.suppress.period", "1h"),
-        ],
-    ),
-    (
-        "Exec Health - HEC token silence",
-        SS_HEC_SILENCE,
-        "Flags HEC tokens whose previous hour averaged at least exec_health_hec_baseline_eps events/sec and that sent nothing in the last exec_health_hec_silence_min complete minutes.",
-        [
-            ("cron_schedule", "*/5 * * * *"),
-            ("dispatch.earliest_time", "-2h@m"),
-            ("dispatch.latest_time", "-1m@m"),
-            ("alert.digest_mode", "0"),
-            ("alert.severity", "5"),
-            ("alert.suppress.fields", "token"),
-            ("alert.suppress.period", "30m"),
-        ],
-    ),
-    (
-        "Exec Health - Host data silent with heartbeat",
-        SS_DATA_SILENT,
-        "Distinguishes a host that is still phoning home in _internal from a host that has stopped sending indexed data.",
-        [
-            ("cron_schedule", "*/15 * * * *"),
-            ("dispatch.earliest_time", "-24h"),
-            ("dispatch.latest_time", "now"),
-            ("alert.digest_mode", "0"),
-            ("alert.severity", "4"),
-            ("alert.suppress.fields", "host"),
-            ("alert.suppress.period", "1h"),
-        ],
-    ),
-    (
-        "Exec Health - Data quality agent report",
-        Q_DQ_AGENT_FINDINGS + "\n| where status=\"open\"",
-        "Agent cycle report: when Splunk Health tiles or learned ingestion bounds are not GREEN, investigates with tools, attaches a playbook hypothesis, and lists a proposed fix. Enable this search and add an email action in Splunk Web. The search never changes Splunk configuration.",
-        [
-            ("cron_schedule", "12 * * * *"),
-            ("dispatch.earliest_time", "-24h"),
-            ("dispatch.latest_time", "now"),
-            ("alert.digest_mode", "1"),
-            ("alert.severity", "4"),
-            ("alert.suppress.period", "1h"),
-        ],
-    ),
-]
-
 
 def render_savedsearches() -> str:
     out = [SS_HEADER.rstrip("\n")]
-    searches = ([(s, SS_COMMON) for s in SAVED_SEARCHES] + [(s, SS_COMMON) for s in page_saved_searches()]
+    searches = ([(s, SS_COMMON) for s in page_saved_searches()]
                 + [(s, CACHE_COMMON) for s in CACHE_SAVED_SEARCHES]
                 + [(s, CACHE_COMMON) for s in SETUP_SAVED_SEARCHES])
     for (name, search, description, specific), common in searches:
@@ -1951,11 +1902,11 @@ Q_KO_APP_NAMES = r"""
 # Asks the saved AI provider how to disable unused knowledge objects. The facts
 # come from the page (counts plus sample unused names). The search never disables
 # anything; it returns a suggestion and an estimated savings range.
-Q_KO_CLEANUP = ai_text_ask(r'''"Role: Derek+ Knowledge Object cleaner. Recommend which unused knowledge objects to disable to improve search-head performance. Do not delete anything. Do not disable splunk_exec_health, search, launcher, Technology Add-ons, SA or DA add-ons, CIM, ES, ITSI, SOAR, UBA, ESCU, or other Required objects. A human must confirm every disable. Use only the inventory facts. If a number is not in the facts, write not measured. When the facts include measured search-head load, base every savings range on it: disabling an app cannot save more than that app's measured share, unused dashboards save almost nothing because nobody opens them, and most savings come from scheduled searches and accelerations that still run. Name the measured numbers in each savings reason. Reply in under 600 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use: Priority actions, Leave alone. Then end with these lines and nothing after them, each on its own line, with fields separated by a semicolon. First exactly three savings lines, labeled as estimates not measurements: SAVE_CPU: low, medium, or high; rough percent range of search-head CPU such as 2-5%; confidence high, medium, or low; short reason. SAVE_SCHEDULED: low, medium, or high; rough percent range of scheduled-search load; confidence high, medium, or low; short reason. SAVE_MEMORY: low, medium, or high; rough percent range of search-head memory; confidence high, medium, or low; short reason. Then CONFIDENCE: high, medium, or low, then a short reason. Then SAVINGS: one sentence with the overall estimated range. Then one APP line for each app you recommend acting on, most important first, up to 15, using only app folder names from the facts: APP: app folder name; action (disable app, disable dashboards, disable macros, or review); short reason. Facts: "+facts+". Do not request secrets or HEC token values."''')
+Q_KO_CLEANUP = ai_text_ask(r'''"Role: Splunk IQ Knowledge Object cleaner. Recommend which unused knowledge objects to disable to improve search-head performance. Do not delete anything. Do not disable splunk_exec_health, search, launcher, Technology Add-ons, SA or DA add-ons, CIM, ES, ITSI, SOAR, UBA, ESCU, or other Required objects. A human must confirm every disable. Use only the inventory facts. If a number is not in the facts, write not measured. When the facts include measured search-head load, base every savings range on it: disabling an app cannot save more than that app's measured share, unused dashboards save almost nothing because nobody opens them, and most savings come from scheduled searches and accelerations that still run. Name the measured numbers in each savings reason. Reply in under 600 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use: Priority actions, Leave alone. Then end with these lines and nothing after them, each on its own line, with fields separated by a semicolon. First exactly three savings lines, labeled as estimates not measurements: SAVE_CPU: low, medium, or high; rough percent range of search-head CPU such as 2-5%; confidence high, medium, or low; short reason. SAVE_SCHEDULED: low, medium, or high; rough percent range of scheduled-search load; confidence high, medium, or low; short reason. SAVE_MEMORY: low, medium, or high; rough percent range of search-head memory; confidence high, medium, or low; short reason. Then CONFIDENCE: high, medium, or low, then a short reason. Then SAVINGS: one sentence with the overall estimated range. Then one APP line for each app you recommend acting on, most important first, up to 15, using only app folder names from the facts: APP: app folder name; action (disable app, disable dashboards, disable macros, or review); short reason. Facts: "+facts+". Do not request secrets or HEC token values."''')
 
 # Classify leftover unused app folders as KEEP (TA / premium / system) or REVIEW.
 # The page already hid known prefixes; this pass catches odd folder names.
-Q_KO_CLASSIFY = ai_text_ask(r'''"Role: Derek+ knowledge-object classifier. Decide which Splunk app folders must stay enabled for the platform, a Technology Add-on, a supporting add-on, or a premium product (ES, ITSI, SOAR, UBA, ESCU, CIM, DB Connect, Stream). KEEP those. REVIEW custom unused content. Reply with exactly two lines and nothing else. KEEP: comma-separated app folder names, or none. REVIEW: comma-separated app folder names, or none. Use only names from the facts. Facts: "+facts+". Do not request secrets."''')
+Q_KO_CLASSIFY = ai_text_ask(r'''"Role: Splunk IQ knowledge-object classifier. Decide which Splunk app folders must stay enabled for the platform, a Technology Add-on, a supporting add-on, or a premium product (ES, ITSI, SOAR, UBA, ESCU, CIM, DB Connect, Stream). KEEP those. REVIEW custom unused content. Reply with exactly two lines and nothing else. KEEP: comma-separated app folder names, or none. REVIEW: comma-separated app folder names, or none. Use only names from the facts. Facts: "+facts+". Do not request secrets."''')
 
 # Measured search-head load by app over the last 7 days, used to ground the AI
 # cleanup estimates and to rate their confidence. Platform instrumentation logs
@@ -2169,11 +2120,12 @@ def _dashboard(title: str, view: str) -> tuple:
     return (f"Splunk IQ: {title}", f"/app/splunk_exec_health/{view}")
 
 
-DASH_EXEC = _dashboard("Executive overview", "executive_overview")
+DASH_EXEC = _dashboard("Executive Overview", "executive_overview")
 DASH_HOST = _dashboard("Host Heartbeat & Instance Health", "host_heartbeat")
 DASH_HEC = _dashboard("HEC Token Performance", "hec_performance")
 DASH_SC4S = _dashboard("SC4S Syslog & Edge/Ingest Processors", "sc4s_edge")
 DASH_TOPO = _dashboard("Data Topology", "data_topology")
+DASH_AGENT = _dashboard("Data Quality Agent", "data_quality_agent")
 
 # A row per event source, newest first. Used by the main-index alert.
 _INDEX_ROWS = r"""| eval last_seen=strftime(last_epoch, "%Y-%m-%d %H:%M:%S")
@@ -2265,12 +2217,12 @@ ALERT_EXPECTED_EMPTY = ("| tstats count where earliest=-1h@h latest=@h " + _cata
 | where events=0 AND index!="__no_feed_catalog__"
 | table index, events""")
 
-# Host Heartbeat: the learned heartbeat band, every host.
-ALERT_HEARTBEAT_QUIET = heartbeat_learned_core() + r"""
-| where heartbeat_band="QUIET"
-| eval usual_gap=tostring(typical_gap, "duration"), current=tostring(current_gap, "duration"), bound=tostring(bound_sec, "duration")
-| sort 0 -current_gap
-| table host, usual_gap, current, bound, samples"""
+# Host Heartbeat: one alert for a host that stopped, whichever way it shows. It is the
+# agent's own host check (learned heartbeat gap, stopped input, host down, data silent
+# while the heartbeat is fresh), so the alert and the agent queue cannot disagree.
+ALERT_HOST_LIVENESS = host_liveness_findings() + """
+| rename entity as host
+| table host, issue, evidence, suggested_fix"""
 
 # Host Heartbeat: ingestion latency, every host, red states only.
 ALERT_LATENCY = Q_LATENCY.replace("$host_filter$", "*") + r"""
@@ -2288,15 +2240,12 @@ ALERT_HEC_CONFIG_LOAD = HEC_CONF_LOAD_EVENTS + r"""
 | sort 0 -count
 | table host, count, last_seen"""
 
-# SC4S and Edge Processor.
-ALERT_EDGE_QUEUE = Q_EDGE_QUEUE + r"""
-| where export_errors_per_sec>0 OR queue_fill_pct>=80
+# SC4S and Edge Processor. One alert for the three Edge failures: export errors, a
+# queue 80% full or more, and events in with none out. Same rows as the agent finding.
+ALERT_EDGE_UNHEALTHY = EDGE_UNHEALTHY_ROWS + r"""
+| eval problem=mvjoin(mvappend(if(export_errors_per_sec>0, "export errors", null()), if(queue_fill_pct>=80, "queue 80% full or more", null()), if(events_in_eps>0 AND events_out_eps=0, "events in, none out", null())), "; ")
 | sort 0 -queue_fill_pct
-| table host, queue_mb, queue_fill_pct, export_errors_per_sec"""
-
-ALERT_EDGE_NO_OUTPUT = Q_EDGE_SUMMARY + r"""
-| where events_in_eps>0 AND events_out_eps=0
-| table events_in_eps, events_out_eps, bytes_in_mbps"""
+| table host, problem, queue_fill_pct, export_errors_per_sec, events_in_eps, events_out_eps"""
 
 ALERT_SC4S_QUIET = r"""| tstats count, max(_time) as last_epoch where index=`exec_health_idx` `exec_health_sc4s` earliest=-24h latest=now by host, sourcetype
 | eval silent_sec=now()-last_epoch
@@ -2330,7 +2279,53 @@ ALERT_CACHE_MISSED = r"""search index=_internal sourcetype=scheduler app=splunk_
 # id, title, area, scope, checks, threshold, docs, search, schedule, page window, severity
 PAGE_ALERTS = [
     {
-        "id": "main_index", "title": "Data landing in the default index (main)", "area": "Index hygiene",
+        "id": "ingestion_predict", "name": "Exec Health - Ingestion below predicted lower bound",
+        "title": "Ingestion below the predicted lower bound", "area": "Ingestion volume",
+        "scope": "Cloud and Enterprise",
+        "checks": "Total indexed volume in the last complete hour against the predict command fitted to the previous 7 days. It fires when the hour is under the 95% lower bound, so weekend and after-hours cycles are expected rather than flagged.",
+        "threshold": "The 95% lower bound is predict's own band. Fitting 7 days with the LLP5 algorithm and scoring the last complete hour are this app's choice.",
+        "docs": [DASH_EXEC],
+        "agent": ["Ingestion below learned predict() bound"],
+        "search": SS_INGESTION, "cron": "7 * * * *", "earliest": "-7d@h", "latest": "@h",
+        "page_earliest": "-7d@h", "severity": "4",
+    },
+    {
+        "id": "host_volume", "name": "Exec Health - Host volume 2-sigma drop",
+        "title": "Host volume far below its own last 24 hours", "area": "Hosts and forwarders",
+        "scope": "Cloud and Enterprise",
+        "checks": "Each host's volume in the latest complete 15-minute bucket against that host's prior 24 hours. It is zero-filled, so a host that falls to 0 events is caught.",
+        "threshold": "Fires when volume is more than exec_health_sigma (default 2) standard deviations below the host's mean. The sigma, the 24-hour baseline, and the 15-minute bucket are this app's choice.",
+        "docs": [DASH_HOST],
+        "agent": ["Host volume below learned 2-sigma bound"],
+        "search": SS_HOST_DROP, "cron": "*/15 * * * *", "earliest": "-25h@m", "latest": "@m",
+        "page_earliest": "-25h@m", "severity": "4",
+        "settings": [("alert.digest_mode", "0"), ("alert.suppress.fields", "host")],
+    },
+    {
+        "id": "hec_silence", "name": "Exec Health - HEC token silence",
+        "title": "HEC token went silent", "area": "HEC",
+        "scope": "Cloud and Enterprise",
+        "checks": "HEC tokens whose previous hour averaged at least exec_health_hec_baseline_eps events per second and that sent nothing in the last exec_health_hec_silence_min complete minutes.",
+        "threshold": "The defaults are 100 events per second and 5 minutes. Both are this app's choice; set the macros to suit your tokens.",
+        "docs": [DASH_HEC],
+        "agent": ["HEC token silent vs learned baseline"],
+        "search": SS_HEC_SILENCE, "cron": "*/5 * * * *", "earliest": "-2h@m", "latest": "-1m@m",
+        "page_earliest": "-2h@m", "severity": "5",
+        "settings": [("alert.digest_mode", "0"), ("alert.suppress.fields", "token"), ("alert.suppress.period", "30m")],
+    },
+    {
+        "id": "agent_digest", "name": "Exec Health - Data quality agent report",
+        "title": "Open Data Quality Agent findings (one digest)", "area": "Summary",
+        "scope": "Cloud and Enterprise",
+        "checks": "Everything still open in the Data Quality Agent queue, one row per finding with its evidence and suggested fix. It repeats the checks behind every alert marked Also in the agent, and adds four checks that have no alert of their own: an instance health feature that is not green, search CPU, no live events in 15 minutes, and daily ingestion below its 7-day average.",
+        "threshold": "Each finding keeps the threshold of its own check; the digest adds none. A finding closed with Approve or Dismiss stays out for 24 hours. Enable this one for a single email, or enable the individual alerts for the areas you page separately. Enabling both sends the same problem twice.",
+        "docs": [DASH_AGENT],
+        "agent": ["*"],
+        "search": SS_AGENT_DIGEST, "cron": "12 * * * *", "earliest": "-24h", "latest": "now",
+        "page_earliest": "-24h", "severity": "4",
+    },
+    {
+        "id": "main_index", "title": "Data landing in the default index (main)", "area": "Index and data onboarding",
         "scope": "Cloud and Enterprise",
         "checks": "Events written to main in the last hour, by index, sourcetype, host, and source. Splunk sends an input to main when it names no index, so this usually means an input, HEC token, or forwarder app is missing its index setting.",
         "threshold": "Splunk documents main as the default index for inputs that do not specify one, and says to set index in the input stanza. Firing on any event is this app's choice. Set exec_health_main_expected to the sourcetypes you do expect in main.",
@@ -2339,7 +2334,7 @@ PAGE_ALERTS = [
         "page_earliest": "-24h", "severity": "3",
     },
     {
-        "id": "missing_index", "title": "Events sent to an index that does not exist", "area": "Index hygiene",
+        "id": "missing_index", "title": "Events sent to an index that does not exist", "area": "Index and data onboarding",
         "scope": "Cloud and Enterprise",
         "checks": "splunkd.log warnings that an event arrived for an unconfigured, disabled, or deleted index. Without a last chance index those events are dropped.",
         "threshold": "Splunk documents that events sent to an index that does not exist are dropped, so create the index first. Matching the warning text unconfigured/disabled/deleted index is this app's choice; confirm the text on your version. Any event fires.",
@@ -2348,7 +2343,7 @@ PAGE_ALERTS = [
         "page_earliest": "-24h", "severity": "4",
     },
     {
-        "id": "data_quality", "title": "Event-processing issues (line breaking, timestamps, line merging)", "area": "Data onboarding",
+        "id": "data_quality", "title": "Event-processing issues (line breaking, timestamps, line merging)", "area": "Index and data onboarding",
         "scope": "Cloud and Enterprise",
         "checks": "WARN and ERROR lines in splunkd.log from the line breaker (LineBreakingProcessor), timestamp parser (DateParserVerbose), and line merger (AggregatorMiningProcessor), by sourcetype, source, and host.",
         "threshold": "The Monitoring Console Data Quality dashboard reads splunkd.log for line breaking, timestamp extraction, and line merging issues by sourcetype. It sets no threshold and ships no alert for it. The component names and firing on any event are this app's choice.",
@@ -2357,7 +2352,7 @@ PAGE_ALERTS = [
         "page_earliest": "-24h", "severity": "3",
     },
     {
-        "id": "missing_forwarders", "title": "Missing forwarders", "area": "Forwarders",
+        "id": "missing_forwarders", "title": "Missing forwarders", "area": "Hosts and forwarders",
         "scope": "Cloud and Enterprise",
         "checks": "Forwarders that connected to an indexer in the last 24 hours (metrics.log tcpin_connections) but not in the last 15 minutes.",
         "threshold": "The Monitoring Console counts a forwarder as active when it connected in the last 15 minutes, and its platform alert fires when one or more forwarders are missing. The 24-hour look-back that defines a known forwarder is this app's choice. CMC ships its own SIM Alerts - Missing Forwarders; this one is kept as well.",
@@ -2366,7 +2361,7 @@ PAGE_ALERTS = [
         "page_earliest": "-24h", "severity": "4",
     },
     {
-        "id": "saturated_queues", "title": "Saturated event-processing queues", "area": "Indexing",
+        "id": "saturated_queues", "title": "Saturated event-processing queues", "area": "Platform",
         "scope": "Cloud and Enterprise",
         "checks": "Indexing queues (metrics.log group=queue) whose fill percentage, averaged over the last 15 minutes, is 90% or more.",
         "threshold": "90% averaged over 15 minutes is the Monitoring Console platform alert threshold. CMC's Indexers blocked queues alert is similar but fires when 50% or more of stack indexers are blocked; this one is kept as well.",
@@ -2375,7 +2370,7 @@ PAGE_ALERTS = [
         "page_earliest": "-15m", "severity": "4",
     },
     {
-        "id": "skipped_searches", "title": "Skipped search percentage above 25%", "area": "Search",
+        "id": "skipped_searches", "title": "Skipped search percentage above 25%", "area": "Platform",
         "scope": "Cloud and Enterprise",
         "checks": "Share of scheduled search runs that were skipped in the last 24 hours. When it is above 25%, lists the skipped searches by app and skip reason.",
         "threshold": "25% is the Splunk Cloud Health dashboard threshold. The splunkd health report also measures skipped searches over the last 24 hours. Counting every scheduler status except continued as a run is this app's choice. CMC ships its own Skipped search percentage alert; this one is kept as well.",
@@ -2384,25 +2379,26 @@ PAGE_ALERTS = [
         "page_earliest": "-24h", "severity": "4",
     },
     {
-        "id": "area_red", "title": "Executive overview shows a RED area", "area": "Splunk IQ verdict",
+        "id": "area_red", "title": "Executive overview shows a RED area", "area": "Summary",
         "scope": "Cloud and Enterprise",
-        "checks": "Areas on the Executive overview whose status is RED, with the reason shown under the area card. It reads the status-by-area cache, so the alert costs one lookup read.",
+        "checks": "Areas on the Executive overview whose status is RED, with the reason shown under the area card. This is the roll-up: an area goes RED when one of its checks does, so it summarizes the detail alerts below it. Turn it on alone for one short message, or use the detail alerts to see which host, index, or token. It reads the status-by-area cache, so the alert costs one lookup read.",
         "threshold": "RED is the Executive overview's own rule: a check in that area scored 0. This app's choice throughout. Cache rows older than 60 minutes are ignored, so a stopped cache cannot repeat an old verdict. It needs the Exec Health Cache - Status by area search, which ships enabled.",
         "docs": [DASH_EXEC],
         "search": ALERT_AREA_RED, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
         "page_earliest": "-15m", "severity": "5",
     },
     {
-        "id": "index_below_usual", "title": "Index volume below its usual for this hour", "area": "Ingestion",
+        "id": "index_below_usual", "title": "Index volume below its usual for this hour", "area": "Ingestion volume",
         "scope": "Cloud and Enterprise",
         "checks": "Indexes whose last complete hour is below what that index usually has in the same hour of the day, learned from the previous 8 days.",
         "threshold": "This app's own rule: below the same-hour mean minus exec_health_sigma standard deviations, for an index that usually has more than 10 events in that hour. Indexes with fewer than exec_health_season_samples earlier hours are still learning and are skipped.",
         "docs": [DASH_EXEC],
+        "agent": ["Index volume below the usual level for this hour", "Index volume below 7-day moving average"],
         "search": ALERT_INDEX_BELOW_USUAL, "cron": "9 * * * *", "earliest": "-8d@h", "latest": "@h",
         "page_earliest": "-8d@h", "severity": "4",
     },
     {
-        "id": "expected_index_empty", "title": "Expected index received no events in the last full hour", "area": "Ingestion",
+        "id": "expected_index_empty", "title": "Expected index received no events in the last full hour", "area": "Ingestion volume",
         "scope": "Cloud and Enterprise",
         "checks": "Indexes that your feed catalog marks active and that indexed nothing in the last complete hour. The catalog is the Feeds you expect list on Data Topology.",
         "threshold": "Any such index fires. The list is yours: with no index marked active, the alert never fires. An index that is quiet by design for an hour will fire, so mark it with a different state in the catalog.",
@@ -2411,16 +2407,17 @@ PAGE_ALERTS = [
         "page_earliest": "-1h@h", "severity": "4",
     },
     {
-        "id": "heartbeat_quiet", "title": "Host quieter than its own heartbeat pattern", "area": "Hosts",
+        "id": "host_liveness", "title": "Host silent, down, or off its usual pattern", "area": "Hosts and forwarders",
         "scope": "Cloud and Enterprise",
-        "checks": "Hosts whose last _internal event is older than the bound learned from that host's own history over the last 7 days.",
-        "threshold": "This app's own rule: the bound is twice the host's 95th-percentile gap or three times its median gap, whichever is larger. A host needs exec_health_heartbeat_samples gaps and 24 hours of history; until then it is learning and not listed. It differs from the CMC and SIM missing-forwarder alerts, which watch forwarder connections against a fixed window.",
+        "checks": "One row per host that has stopped, whichever way it shows: its _internal heartbeat gap is longer than that host's own usual gap, it is still phoning home but this hour's events are below that hour's usual level (a stopped input), it is down (no heartbeat and no data), or its data is silent while its heartbeat is fresh.",
+        "threshold": "This app's own rules. The heartbeat bound is twice the host's 95th-percentile gap or three times its median gap, whichever is larger, once the host has exec_health_heartbeat_samples gaps and 24 hours of history. The stopped-input rule uses exec_health_sigma and exec_health_season_samples. A host still learning stays on the fixed cutoffs exec_health_heartbeat_sec and exec_health_silence_sec. It differs from the missing-forwarders alert, which watches forwarder connections to the indexers.",
         "docs": [DASH_HOST],
-        "search": ALERT_HEARTBEAT_QUIET, "cron": "*/30 * * * *", "earliest": "-7d@h", "latest": "now",
-        "page_earliest": "-7d@h", "severity": "4",
+        "agent": ["Heartbeat gap outside this host's usual pattern", "Host is phoning home, but this hour is below its usual ingest", "Host down \u2014 no heartbeat and no indexed data", "Host data silent while heartbeat is fresh"],
+        "search": ALERT_HOST_LIVENESS, "cron": "*/30 * * * *", "earliest": "-7d@h", "latest": "now",
+        "page_earliest": "-8d@h", "severity": "4",
     },
     {
-        "id": "ingest_latency", "title": "Ingestion latency high or clock ahead", "area": "Hosts",
+        "id": "ingest_latency", "title": "Ingestion latency high or clock ahead", "area": "Hosts and forwarders",
         "scope": "Cloud and Enterprise",
         "checks": "Hosts whose 95th-percentile delay between event time and index time over the last 15 minutes is high, or whose event times run ahead of index time.",
         "threshold": "This app's own rule. exec_health_latency_sec (default 300 seconds) is the delayed level; high is three times it. Clock ahead means event times more than 5 minutes ahead of index time.",
@@ -2447,25 +2444,17 @@ PAGE_ALERTS = [
         "page_earliest": "-24h", "severity": "4",
     },
     {
-        "id": "edge_queue_errors", "title": "Edge Processor queue filling or failing to export", "area": "Edge Processor",
+        "id": "edge_unhealthy", "title": "Edge Processor queue filling, failing to export, or sending nothing", "area": "SC4S and Edge Processor",
         "scope": "Cloud and Enterprise (needs Edge Processor metrics in _metrics)",
-        "checks": "Edge Processor hosts whose queue is 80% full or more, or that report errors exporting to a destination, over the last 15 minutes.",
-        "threshold": "80% and any export error are the red level on the SC4S & Edge page. This app's own rule. CMC has no Edge Processor alert.",
+        "checks": "Edge Processor hosts that, over the last 15 minutes, report errors exporting to a destination, have a queue 80% full or more, or take events in but send none out. The problem column says which.",
+        "threshold": "80% and any export error are the red level on the SC4S & Edge page, and events in with none out is the rule its area uses for RED. This app's own rules. Filtering that drops everything looks the same as a stalled output. CMC has no Edge Processor alert.",
         "docs": [DASH_SC4S],
-        "search": ALERT_EDGE_QUEUE, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
+        "agent": ["Edge / Ingest Processor queue or export unhealthy"],
+        "search": ALERT_EDGE_UNHEALTHY, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
         "page_earliest": "-15m", "severity": "4",
     },
     {
-        "id": "edge_no_output", "title": "Edge Processor receiving events but sending none", "area": "Edge Processor",
-        "scope": "Cloud and Enterprise (needs Edge Processor metrics in _metrics)",
-        "checks": "Edge Processor input rate above zero with an output rate of zero over the last 15 minutes, across all processors.",
-        "threshold": "This app's own rule, the same one the SC4S & Edge area uses for RED. Filtering that drops everything looks the same as a stalled output.",
-        "docs": [DASH_SC4S],
-        "search": ALERT_EDGE_NO_OUTPUT, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
-        "page_earliest": "-15m", "severity": "5",
-    },
-    {
-        "id": "sc4s_quiet", "title": "SC4S syslog source gone quiet", "area": "SC4S",
+        "id": "sc4s_quiet", "title": "SC4S syslog source gone quiet", "area": "SC4S and Edge Processor",
         "scope": "Cloud and Enterprise",
         "checks": "Host and sourcetype pairs that sent SC4S or syslog events in the last 24 hours but none for longer than the silence limit.",
         "threshold": "This app's own rule. The limit is exec_health_silence_sec (default 3600 seconds). The SC4S filter is the exec_health_sc4s macro; set it to your exact sourcetypes if you know them.",
@@ -2474,11 +2463,12 @@ PAGE_ALERTS = [
         "page_earliest": "-24h", "severity": "4",
     },
     {
-        "id": "sc4s_errors", "title": "SC4S error or warning messages", "area": "SC4S",
+        "id": "sc4s_errors", "title": "SC4S error or warning messages", "area": "SC4S and Edge Processor",
         "scope": "Cloud and Enterprise",
         "checks": "SC4S and syslog events in the last hour that contain error, warn, fail, connection refused, hang, or dropped, by host and sourcetype. It reads raw events only where tstats found SC4S data.",
         "threshold": "Any match fires. The word list is this app's choice and also matches ordinary messages that use those words.",
         "docs": [DASH_SC4S],
+        "agent": ["SC4S / syslog errors in the last 15 minutes"],
         "search": ALERT_SC4S_ERRORS, "cron": "31 * * * *", "earliest": "-60m@m", "latest": "@m",
         "page_earliest": "-60m", "severity": "3",
     },
@@ -2501,7 +2491,7 @@ PAGE_ALERTS = [
         "page_earliest": "-30d@d", "severity": "3",
     },
     {
-        "id": "cache_missed", "title": "Splunk IQ cache or setup search skipped or failed", "area": "Splunk IQ",
+        "id": "cache_missed", "title": "Splunk IQ cache or setup search skipped or failed", "area": "Platform",
         "scope": "Cloud and Enterprise",
         "checks": "Runs of this app's own Exec Health Cache and Setup searches in the last 4 hours that did not end in success, with the reason the scheduler gave.",
         "threshold": "Any run that is not success, continued, or delegated fires. This app's own rule. A skipped cache search means pages fall back to the slower live search until it runs again.",
@@ -2512,8 +2502,33 @@ PAGE_ALERTS = [
 ]
 
 
+# The page shows alerts under their area heading in this order: the summary first,
+# then what comes in, then the hosts and inputs that feed it, then the platform.
+PAGE_ORDER = [
+    "area_red", "agent_digest",
+    "ingestion_predict", "index_below_usual", "expected_index_empty",
+    "feed_quiet", "feed_wrong_sourcetype",
+    "host_liveness", "host_volume", "ingest_latency", "missing_forwarders",
+    "main_index", "missing_index", "data_quality",
+    "hec_silence", "hec_rejects", "hec_config_load",
+    "edge_unhealthy", "sc4s_quiet", "sc4s_errors",
+    "saturated_queues", "skipped_searches", "cache_missed",
+]
+if sorted(PAGE_ORDER) != sorted(a["id"] for a in PAGE_ALERTS):
+    raise SystemExit("PAGE_ORDER and PAGE_ALERTS differ: " + str(sorted(set(PAGE_ORDER) ^ {a["id"] for a in PAGE_ALERTS})))
+PAGE_ALERTS.sort(key=lambda a: PAGE_ORDER.index(a["id"]))
+_seen = []
+for _a in PAGE_ALERTS:
+    if _a["area"] not in _seen:
+        _seen.append(_a["area"])
+    elif _seen[-1] != _a["area"]:
+        raise SystemExit(f"alerts of area {_a['area']!r} are not together in PAGE_ORDER")
+
+
 def alert_name(alert: dict) -> str:
-    return ALERT_PREFIX + alert["title"]
+    # Three alerts and the digest keep the saved-search names they shipped with, so an
+    # install that already enabled one keeps its schedule and email action.
+    return alert.get("name") or ALERT_PREFIX + alert["title"]
 
 
 def _alert_description(alert: dict) -> str:
@@ -2524,32 +2539,29 @@ def _alert_description(alert: dict) -> str:
 def page_saved_searches() -> list:
     out = []
     for alert in PAGE_ALERTS:
-        out.append((
-            alert_name(alert),
-            alert["search"],
-            _alert_description(alert),
-            [
-                ("cron_schedule", alert["cron"]),
-                ("dispatch.earliest_time", alert["earliest"]),
-                ("dispatch.latest_time", alert["latest"]),
-                ("alert.digest_mode", "1"),
-                ("alert.severity", alert["severity"]),
-                ("alert.suppress.period", "1h"),
-            ],
-        ))
+        settings = {
+            "cron_schedule": alert["cron"],
+            "dispatch.earliest_time": alert["earliest"],
+            "dispatch.latest_time": alert["latest"],
+            "alert.digest_mode": "1",
+            "alert.severity": alert["severity"],
+            "alert.suppress.period": "1h",
+        }
+        settings.update(dict(alert.get("settings", [])))
+        out.append((alert_name(alert), alert["search"], _alert_description(alert), list(settings.items())))
     return out
 
 
 # Alerts page: enabled state from REST, last run from the scheduler log, and
 # fired alerts from _audit, all for the alerts on the Alerts page only.
 Q_ALERTS_STATUS = r"""| rest splunk_server=local count=0 /servicesNS/-/splunk_exec_health/saved/searches
-| search eai:acl.app="splunk_exec_health" title="Exec Health Alert - *"
+| search eai:acl.app="splunk_exec_health" (title="Exec Health Alert - *" OR title="Exec Health - *")
 | eval enabled=if(tostring(disabled)="0" AND tostring(is_scheduled)="1", "ENABLED", "DISABLED")
 | table title, enabled, cron_schedule, next_scheduled_time
-| append [ search index=_internal sourcetype=scheduler app=splunk_exec_health savedsearch_name="Exec Health Alert - *"
+| append [ search index=_internal sourcetype=scheduler app=splunk_exec_health (savedsearch_name="Exec Health Alert - *" OR savedsearch_name="Exec Health - *")
     | stats max(_time) as last_run_epoch, latest(status) as last_status, latest(result_count) as last_result_count by savedsearch_name
     | rename savedsearch_name as title ]
-| append [ search index=_audit action=alert_fired ss_app=splunk_exec_health ss_name="Exec Health Alert - *"
+| append [ search index=_audit action=alert_fired ss_app=splunk_exec_health (ss_name="Exec Health Alert - *" OR ss_name="Exec Health - *")
     | stats max(_time) as last_fired_epoch, count as fired_7d by ss_name
     | rename ss_name as title ]
 | stats first(enabled) as enabled, first(cron_schedule) as cron_schedule, first(next_scheduled_time) as next_scheduled_time, max(last_run_epoch) as last_run_epoch, first(last_status) as last_status, first(last_result_count) as last_result_count, max(last_fired_epoch) as last_fired_epoch, sum(fired_7d) as fired_7d by title
@@ -2570,7 +2582,7 @@ def emit_alerts_js() -> None:
         "id": a["id"], "query": "alert_" + a["id"], "name": alert_name(a), "title": a["title"],
         "area": a["area"], "scope": a["scope"], "checks": a["checks"], "threshold": a["threshold"],
         "docs": [{"title": t, "url": u} for t, u in a["docs"]], "schedule": a["cron"],
-        "window": a["page_earliest"],
+        "window": a["page_earliest"], "severity": a["severity"], "agent": a.get("agent", []),
     } for a in PAGE_ALERTS]
     body = json.dumps(rows, indent=1, ensure_ascii=False)
     ALERTS_JS.write_text(
@@ -2911,6 +2923,7 @@ def emit_catalog() -> None:
                              cache=cache_spec("license", Q_TOP_INDEXES_CACHED, 3900)),
         "state_counts": entry(Q_STATE_COUNTS, "-24h", "now", ["host_filter"], count=10),
         "phone_home": entry(Q_PHONE_HOME, "-24h", "now", ["host_filter"], count=300),
+        "heartbeat_strips": entry(Q_HEARTBEAT_STRIPS, "-24h", "now", ["host_filter"], count=12, timeout=120),
         "heartbeat_learned": entry(Q_HEARTBEAT_LEARNED, "-7d@h", "now", ["host_filter"], count=300, timeout=120,
                                    cache=cache_spec("heartbeat", Q_HEARTBEAT_LEARNED_CACHED, 7800)),
         "host_season": entry(Q_HOST_SEASON, "-8d@h", "@h", ["host_filter"], count=300, timeout=120,
@@ -2991,7 +3004,10 @@ def emit_catalog() -> None:
     }
     # One read-only search per Alerts page alert: the same SPL the saved search runs.
     for alert in PAGE_ALERTS:
-        catalog["alert_" + alert["id"]] = entry(alert["search"], alert["page_earliest"], "now", count=200, timeout=120)
+        # The digest is the agent queue itself, so the page reads the agent's own cache when it is fresh.
+        cached = (cache_spec("dq_findings", Q_DQ_AGENT_FINDINGS_CACHED + SS_AGENT_DIGEST[len(Q_DQ_AGENT_FINDINGS):], 1800)
+                  if alert["id"] == "agent_digest" else None)
+        catalog["alert_" + alert["id"]] = entry(alert["search"], alert["page_earliest"], "now", count=200, timeout=120, cache=cached)
     import re as _re
     for name, item in catalog.items():
         used = set(_re.findall(r"\$([a-z_]+)\$", item["spl"]))
@@ -3050,16 +3066,16 @@ def main() -> None:
     SAVEDSEARCHES.write_text(render_savedsearches(), encoding="utf-8")
     print(f"wrote {SAVEDSEARCHES.relative_to(ROOT)}")
     pages = [
-        ("executive_overview.xml", "Executive overview", "executive.html"),
+        ("executive_overview.xml", "Executive Overview", "executive.html"),
         ("host_heartbeat.xml", "Host Heartbeat & Instance Health", "host.html"),
         ("hec_performance.xml", "HEC Token Performance", "hec.html"),
         ("sc4s_edge.xml", "SC4S Syslog & Edge/Ingest Processors", "sc4s.html"),
         ("data_topology.xml", "Data Topology", "topology.html"),
-        ("knowledge_objects.xml", "Knowledge objects", "knowledge.html"),
-        ("data_quality_agent.xml", "Derek+ Data Quality Agent", "agent.html"),
+        ("knowledge_objects.xml", "Knowledge Objects", "knowledge.html"),
+        ("data_quality_agent.xml", "Splunk IQ Data Quality Agent", "agent.html"),
         ("health_reports.xml", "Reports", "reports.html"),
         ("health_alerts.xml", "Alerts", "alerts.html"),
-        ("ai_provider_setup.xml", "AI provider setup", "setup.html"),
+        ("ai_provider_setup.xml", "AI Provider Setup", "setup.html"),
         ("readme.xml", "README", "readme.html"),
         ("about.xml", "About", "about.html"),
     ]

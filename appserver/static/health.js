@@ -1,6 +1,6 @@
 /* Shared helpers for the Splunk IQ HTML pages. */
 var Health = (function () {
-  var PILL_GOOD = ['GREEN', 'OK', 'ok', 'Healthy', 'approved', 'replied', 'PASS', 'LOCAL', 'READY', 'PROVIDER', 'Approve', 'SET', 'no', 'Turned off on purpose', 'ON PATTERN', 'In use', 'Required', 'ENABLED', 'QUIET NOW'];
+  var PILL_GOOD = ['GREEN', 'OK', 'ok', 'Healthy', 'approved', 'replied', 'PASS', 'LOCAL', 'READY', 'PROVIDER', 'Approve', 'SET', 'no', 'Turned off on purpose', 'ON PATTERN', 'In use', 'Required', 'ENABLED', 'ON', 'QUIET NOW'];
   var PILL_BAD = ['RED', 'ALERT', 'HOST DOWN', 'DATA SILENT', 'HEARTBEAT ONLY', 'HIGH', 'CLOCK AHEAD', 'FAILED', 'failed', 'FAIL', 'MISCONFIG', 'STALLED', 'MISSING', 'Gone quiet', 'No events in 30 days', 'Wrong sourcetype', 'QUIET', 'BELOW', 'Unused', 'FIRED', 'HAS RESULTS'];
   var PILL_WARN = ['YELLOW', 'DELAYED', 'WARMUP', 'N/A', 'open', 'TESTING', 'WAITING', 'RECURRING', 'Source gone quiet', 'New this week', 'In the catch-all', 'LEARNING', 'DISABLED', 'NOT SCHEDULED', 'Disabled'];
 
@@ -384,19 +384,21 @@ var Health = (function () {
     var current = ((window.location.pathname || '').split('/').pop() || '').split('?')[0];
     var items = [
       { external: true, label: 'Splunk home' },
-      { group: 'Health' },
-      { view: 'executive_overview', label: 'Executive overview' },
+      { group: 'Overview' },
+      { view: 'executive_overview', label: 'Executive Overview' },
+      { group: 'Explore' },
       { view: 'host_heartbeat', label: 'Host Heartbeat' },
       { view: 'hec_performance', label: 'HEC Tokens' },
       { view: 'sc4s_edge', label: 'SC4S & Edge' },
       { view: 'data_topology', label: 'Data Topology' },
-      { view: 'knowledge_objects', label: 'Knowledge objects' },
-      { group: 'Agent' },
+      { view: 'knowledge_objects', label: 'Knowledge Objects' },
+      { group: 'Fix and Be Told' },
       { view: 'data_quality_agent', label: 'Data Quality Agent' },
-      { view: 'health_reports', label: 'Reports' },
       { view: 'health_alerts', label: 'Alerts' },
+      { group: 'Share' },
+      { view: 'health_reports', label: 'Reports' },
       { group: 'Configure' },
-      { view: 'ai_provider_setup', label: 'AI provider' },
+      { view: 'ai_provider_setup', label: 'AI Provider' },
       { group: 'Help' },
       { view: 'readme', label: 'README' },
       { view: 'about', label: 'About' }
@@ -612,5 +614,35 @@ var Health = (function () {
     return found;
   }
 
-  return { root: root, query: query, act: act, pill: pill, heal: heal, healRun: healRun, koDisable: koDisable, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koLoadRules: koLoadRules, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
+
+  // Status dot, chip and stacked bar shared by the pages. Every kind has its own shape and a
+  // text label, so a state never relies on colour alone. kinds: ok, late, low, silent, down
+  // (health) and use, req, off, unused (inventory).
+  function dot(kind) { return '<i class="dot ' + esc(kind) + '" aria-hidden="true"></i>'; }
+  function chip(kind, label) { return '<span class="hb ' + esc(kind) + '">' + dot(kind) + esc(label) + '</span>'; }
+
+  // segs: [{ kind, n, label }]. A zero segment is left out of the bar but kept in the key.
+  // onPick(kind) makes the segments and key buttons.
+  function stack(el, segs, onPick, caption) {
+    if (!el) return;
+    var total = segs.reduce(function (sum, s) { return sum + (s.n || 0); }, 0);
+    if (!total) { el.innerHTML = ''; return; }
+    var tag = onPick ? 'button type="button"' : 'span';
+    var close = onPick ? 'button' : 'span';
+    var bar = '<div class="fleetbar" role="img" aria-label="' + esc(caption || 'Breakdown') + '">';
+    var key = '<div class="fleetkey">';
+    segs.forEach(function (s) {
+      var n = s.n || 0;
+      if (n) bar += '<' + tag + ' class="seg ' + esc(s.kind) + '" style="flex-grow:' + n + '" data-kind="' + esc(s.kind) + '" title="' + esc(s.label + ': ' + n) + '"></' + close + '>';
+      key += '<' + tag + ' class="fk' + (n ? '' : ' none') + '" data-kind="' + esc(s.kind) + '"' + (onPick && !n ? ' disabled' : '') + '>' + dot(s.kind) + '<b>' + n + '</b> ' + esc(s.label) + '</' + close + '>';
+    });
+    el.innerHTML = bar + '</div>' + key + '</div>';
+    if (onPick) {
+      Array.prototype.forEach.call(el.querySelectorAll('[data-kind]'), function (btn) {
+        btn.addEventListener('click', function () { onPick(btn.getAttribute('data-kind')); });
+      });
+    }
+  }
+
+  return { dot: dot, chip: chip, stack: stack, root: root, query: query, act: act, pill: pill, heal: heal, healRun: healRun, koDisable: koDisable, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koLoadRules: koLoadRules, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
 })();

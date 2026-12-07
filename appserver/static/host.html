@@ -3,20 +3,68 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.106">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.109">
 </head>
 <body>
 <div class="page">
   <div class="hero">
     <h1>Host Heartbeat &amp; Instance Health</h1>
-    <p class="tagline">Whether each host is alive right now. The fixed cutoff stays in place until a host has its own heartbeat gap. The last complete hour is compared with that same hour on earlier days.</p>
-    <div class="hero-meta"><a id="home" href="#">Executive overview</a></div>
+    <p class="tagline">Is every host alive, and is its data arriving? A <b>heartbeat</b> is the host's own Splunk log events. A host usually stops sending them before anyone notices its data has gone, so a low or missing heartbeat is the earliest warning. Start with the summary below; click a host to look at it alone.</p>
+    <div class="hero-meta"><a id="home" href="#">Executive Overview</a><span>·</span><a href="#strips">Heartbeat strips</a><span>·</span><a href="#hostlist">Host list</a><span>·</span><a href="#timing">Data timing and volume</a><span>·</span><a href="#instance">Instance health</a><span>·</span><a href="#maintenance">Maintenance</a></div>
   </div>
+
   <div class="controls">
-    <label class="fld">Host filter<input id="host" value="*" pattern="[\w.:*\-]{1,128}"></label>
+    <label class="fld">Host filter<input id="host" value="*" pattern="[\w.:*\-]{1,128}" placeholder="* for every host, or part of a name such as web*" aria-describedby="hostHint"></label>
     <button class="btn" id="apply">Apply</button>
+    <button class="btn secondary" id="allHosts" type="button" hidden>Show all hosts</button>
+    <span class="note" id="hostHint">Letters, digits, dot, colon, dash, and * only.</span>
   </div>
-  <div class="stats-row" id="stats"></div>
+
+  <h2 class="page-group">Are my hosts alive?</h2>
+  <div id="verdict"><p class="note">Reading host state…</p></div>
+  <div id="fleet"></div>
+
+  <div class="section" id="strips">
+    <h2 class="section-title" data-help="One row per host, for the 12 hosts that have been quiet the longest. Each bar is 15 minutes of the last 24 hours. A tall green bar means the host sent its usual number of heartbeat events. A short amber bar means far fewer than usual, a low heartbeat. A low red mark means none at all. A grey bar is before the first heartbeat seen in this window. The dashed bar on the right is the 15 minutes still in progress. The events are the host's own _internal log events.">Heartbeat strips: the 12 hosts quiet the longest</h2>
+    <p class="section-sub">Each bar is 15 minutes. Tall green is a normal heartbeat, short amber is a low one, a thin red mark is silence. A healthy host is a solid green row; a host that stopped shows a red tail.</p>
+    <div id="stripLegend" class="legend" aria-hidden="true"></div>
+    <div id="stripOut"><p class="note">Reading heartbeats for the last 24 hours…</p></div>
+  </div>
+
+  <div class="section" id="hostlist">
+    <h2 class="section-title" data-help="Every host with its newest heartbeat and newest data. Status combines two checks. The fixed check compares the newest heartbeat and newest data with a time limit that is the same for every host. The pattern check compares the heartbeat gap with that host's own usual gap, once it has a day of history. Worst first. Click a host to filter the whole page to it.">Host list: worst first</h2>
+    <p class="section-sub">Status says what is wrong in plain words. The last two columns show how long ago the host last sent a heartbeat and last sent data.</p>
+    <div class="controls">
+      <div class="seg-toggle" role="group" aria-label="Which hosts to list">
+        <button class="btn secondary on" id="showProblems" type="button">Needs attention</button>
+        <button class="btn secondary" id="showAll" type="button">All hosts</button>
+      </div>
+      <span class="note" id="listNote"></span>
+    </div>
+    <div id="phone"></div>
+    <details class="fold">
+      <summary>Show the full tables with timestamps</summary>
+      <h3 class="sub-title">Last data received vs last internal heartbeat</h3>
+      <div id="phoneRaw"></div>
+      <h3 class="sub-title">Heartbeat vs this host's usual gap</h3>
+      <p class="note">The usual gap is the middle time between this host's _internal events over 7 days. Flag after is twice its 95th-percentile gap or three times its median, whichever is larger. Learning means there is not yet a day of history, so the fixed limit applies.</p>
+      <div id="heartbeatBand"><p class="note">Loading each host's usual gap.</p></div>
+    </details>
+  </div>
+
+  <h2 class="page-group" id="timing">Is its data arriving on time and at the usual volume?</h2>
+  <div class="section"><h2 class="section-title" data-help="Seconds between the event time and the index time, over the last 15 minutes. Read from tstats per host per minute rather than every raw event, so each figure is within about 30 seconds and the panel stays fast on large estates. A host whose clock is ahead of the indexer is marked separately from one that is simply late.">Ingestion latency, last 15 minutes (seconds)</h2><p class="section-sub">How long events take to reach the index. High means the data is arriving but late.</p><div id="latency"></div></div>
+  <div class="section"><h2 class="section-title" data-help="Events from this host right now, compared with its own previous 24 hours. The high and low lines are statistical. They are not a fixed number of gigabytes. A new host stays on this check until the same hour has been seen on 6 days.">Current volume vs 24-hour baseline</h2><p class="section-sub">Is this host sending about as much as it did over the last day?</p><div id="baseline"></div></div>
+  <div class="section"><h2 class="section-title" data-help="The last complete hour of indexed events, compared with that same hour on earlier days. Below means this hour is under that host's usual level and the host has at least 6 days of this hour. A host that is still phoning home on its usual cadence, with this hour below, is a stopped input rather than a dead host.">Last hour vs the same hour this week</h2><p class="section-sub">A host that still has a heartbeat but is below its usual for this hour has probably lost an input, not power.</p><div id="hostSeason"><p class="note">Loading the same-hour baseline.</p></div></div>
+
+  <h2 class="page-group" id="instance">Is this Splunk instance healthy?</h2>
+  <div class="two">
+    <div class="section"><h2 class="section-title" data-help="The health report Splunk already keeps for splunkd, one row per feature.">Splunkd health by feature</h2><div id="features"></div></div>
+    <div class="section"><h2 class="section-title" data-help="CPU and memory for this Splunk instance, from introspection.">Instance CPU and memory</h2><div id="intro"></div></div>
+  </div>
+  <div class="section"><h2 class="section-title" data-help="Ingestion queues that are blocked. A blocked queue stops data from moving through this instance.">Blocked ingestion queues</h2><div id="queues"></div></div>
+
+  <h2 class="page-group" id="maintenance">Maintenance</h2>
   <div class="section"><h2 class="section-title" data-help="Checks the cache searches that keep this app's pages fast, and the setup search that fills the feed list. They ship turned on. If one is disabled or skips its runs, its panels fall back to slower live searches. Check lists which are off and which scheduled runs did not happen in the look-back. Heal now turns them back on and runs each one that missed a run once, now. Alerts are not touched: they ship off, and an admin decides whether to turn them on. No other search is changed, and nothing is deleted.">Self-heal: disabled and missed cache searches</h2>
     <p class="note" id="healNote">Check shows what would change. Nothing changes until you press Heal now and confirm.</p>
     <div class="controls">
@@ -27,118 +75,9 @@
     <div id="healDone"></div>
     <div id="healOut"></div>
   </div>
-  <div class="section"><h2 class="section-title" data-help="Compares the last event a host sent with the last time it phoned home on _internal. A host can be up and still not be sending data. This uses the same cutoff for every host.">Last data received vs last internal heartbeat</h2><div id="phone"></div></div>
-  <div class="section"><h2 class="section-title" data-help="The usual time between this host's _internal events over the last 7 days, and the gap since the last one. Quiet means the current gap is longer than that host's own pattern. Learning means there is not yet a day of history, so the fixed cutoff above still applies.">Heartbeat vs this host's usual gap</h2><div id="heartbeatBand"><p class="note">Loading each host's usual gap.</p></div></div>
-  <div class="section"><h2 class="section-title" data-help="Seconds between the event time and the index time, over the last 15 minutes. Read from tstats per host per minute rather than every raw event, so each figure is within about 30 seconds and the panel stays fast on large estates. A host whose clock is ahead of the indexer is marked separately from one that is simply late.">Ingestion latency, last 15 minutes (seconds)</h2><div id="latency"></div></div>
-  <div class="section"><h2 class="section-title" data-help="Events from this host right now, compared with its own previous 24 hours. The high and low lines are statistical. They are not a fixed number of gigabytes. A new host stays on this check until the same hour has been seen on 6 days.">Current volume vs 24-hour baseline</h2><div id="baseline"></div></div>
-  <div class="section"><h2 class="section-title" data-help="The last complete hour of indexed events, compared with that same hour on earlier days. Below means this hour is under that host's usual level and the host has at least 6 days of this hour. A host that is still phoning home on its usual cadence, with this hour below, is a stopped input rather than a dead host.">Last hour vs the same hour this week</h2><div id="hostSeason"><p class="note">Loading the same-hour baseline.</p></div></div>
-  <div class="two">
-    <div class="section"><h2 class="section-title" data-help="The health report Splunk already keeps for splunkd, one row per feature.">Splunkd health by feature</h2><div id="features"></div></div>
-    <div class="section"><h2 class="section-title" data-help="CPU and memory for this Splunk instance, from introspection.">Instance CPU and memory</h2><div id="intro"></div></div>
-  </div>
-  <div class="section"><h2 class="section-title" data-help="Ingestion queues that are blocked. A blocked queue stops data from moving through this instance.">Blocked ingestion queues</h2><div id="queues"></div></div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.106"></script>
-<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.106"></script>
-<script>
-(function () {
-  Health.link('home', 'executive_overview');
-  function load() {
-    var params = { host_filter: document.getElementById('host').value || '*' };
-    Promise.all([
-      Health.query('state_counts', params), Health.query('phone_home', params), Health.query('latency', params),
-      Health.query('baseline', params), Health.query('features'), Health.query('introspection'), Health.query('ingest_actions')
-    ]).then(function (res) {
-      var counts = {};
-      res[0].forEach(function (row) { counts[row.state] = Health.num(row.hosts); });
-      Health.stats(document.getElementById('stats'), [
-        { val: counts.OK || 0, lbl: 'OK', kind: 'ok' },
-        { val: counts.DELAYED || 0, lbl: 'Delayed (>15m)', kind: counts.DELAYED ? 'warn' : '' },
-        { val: (counts['DATA SILENT'] || 0) + (counts['HEARTBEAT ONLY'] || 0), lbl: 'Data silent / heartbeat only', kind: 'warn' },
-        { val: counts['HOST DOWN'] || 0, lbl: 'Host down', kind: counts['HOST DOWN'] ? 'bad' : '' }
-      ]);
-      Health.table(document.getElementById('phone'), res[1]);
-      Health.table(document.getElementById('latency'), res[2]);
-      Health.table(document.getElementById('baseline'), res[3]);
-      Health.table(document.getElementById('features'), res[4]);
-      Health.table(document.getElementById('intro'), res[5]);
-      Charts.line(document.getElementById('queues'), res[6], '_time', Object.keys(res[6][0] || {}).filter(function (key) { return key !== '_time' && key !== '_span' && key.charAt(0) !== '_'; }).slice(0, 6));
-    }).catch(function (error) { Health.fail(document.getElementById('stats'), error); });
-    Health.query('heartbeat_learned', params).then(function (rows) {
-      Health.table(document.getElementById('heartbeatBand'), rows, [
-        { key: 'host', label: 'Host' }, { key: 'usual_gap', label: 'Usual gap' },
-        { key: 'current', label: 'Current gap' }, { key: 'bound', label: 'Flag after' },
-        { key: 'samples', label: 'Gaps seen' }, { key: 'heartbeat_band', label: 'Pattern' }
-      ]);
-    }, function (error) { Health.fail(document.getElementById('heartbeatBand'), error); });
-    Health.query('host_season', params).then(function (rows) {
-      Health.table(document.getElementById('hostSeason'), rows, [
-        { key: 'host', label: 'Host' }, { key: 'hour', label: 'Hour' },
-        { key: 'events', label: 'Events' }, { key: 'typical', label: 'Usual for this hour' },
-        { key: 'lower', label: 'Low line' }, { key: 'samples', label: 'Days' },
-        { key: 'season_state', label: 'This hour' }
-      ]);
-    }, function (error) { Health.fail(document.getElementById('hostSeason'), error); });
-  }
-  document.getElementById('apply').addEventListener('click', load);
-
-  var PLAN_COLUMNS = [
-    { key: 'search', label: 'Search' }, { key: 'state', label: 'State' },
-    { key: 'schedule', label: 'Schedule' }, { key: 'due_in_window', label: 'Due in window' },
-    { key: 'ran_in_window', label: 'Ran in window' }, { key: 'missed', label: 'Missed' },
-    { key: 'latest_missed', label: 'Latest missed' }, { key: 'action', label: 'Action' },
-    { key: 'note', label: 'Note' }
-  ];
-  var RESULT_COLUMNS = [
-    { key: 'search', label: 'Search' }, { key: 'enabled', label: 'Turned on' },
-    { key: 'rerun_at', label: 'Missed run' }, { key: 'status', label: 'Status' },
-    { key: 'error', label: 'Error' }
-  ];
-  var healBtn = document.getElementById('healRun');
-  var healNote = document.getElementById('healNote');
-
-  function healWindow() { return document.getElementById('healWindow').value; }
-
-  function checkHeal() {
-    healBtn.disabled = true;
-    healNote.textContent = 'Checking the cache searches for this look-back.';
-    return Health.heal({ tok_heal_window: healWindow() }).then(function (rows) {
-      Health.table(document.getElementById('healOut'), rows, PLAN_COLUMNS);
-      var pending = rows.filter(function (row) { return row.action !== 'None'; }).length;
-      healBtn.disabled = pending === 0;
-      healNote.textContent = pending
-        ? pending + ' search(es) need attention. Heal now turns them on and runs each one that missed a run, now.'
-        : 'All cache searches are on, and no scheduled run was missed in this look-back.';
-    }, function (error) {
-      Health.fail(document.getElementById('healOut'), error);
-      healNote.textContent = 'The check could not run.';
-    });
-  }
-
-  document.getElementById('healCheck').addEventListener('click', checkHeal);
-  document.getElementById('healWindow').addEventListener('change', function () {
-    healBtn.disabled = true;
-    healNote.textContent = 'Press Check to see the searches for this look-back.';
-  });
-  healBtn.addEventListener('click', function () {
-    var win = healWindow();
-    var ok = window.confirm('Turn on the disabled cache searches and run each one that missed a run, now (look-back ' + win + ')? Alerts and every other search are left as they are.');
-    if (!ok) return;
-    healBtn.disabled = true;
-    healNote.textContent = 'Healing. Each search is turned on, then run once.';
-    Health.healRun({ tok_heal_window: win, tok_heal_confirm: 'yes' }).then(function (rows) {
-      Health.table(document.getElementById('healDone'), rows, RESULT_COLUMNS);
-      healNote.textContent = 'Done. What each search did is listed above. Checking again.';
-      return checkHeal();
-    }, function (error) {
-      Health.fail(document.getElementById('healDone'), error);
-      healNote.textContent = 'The heal did not start, so nothing was changed. Press Check to see the current state.';
-      healBtn.disabled = false;
-    });
-  });
-
-  load();
-})();
-</script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/host.js?v=1.7.109"></script>
 </body>
 </html>

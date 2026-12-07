@@ -1,3 +1,3 @@
 <view template="splunk_exec_health:/static/setup.html" type="html" isDashboard="true" isVisible="true">
-  <label>AI provider setup</label>
+  <label>AI Provider Setup</label>
 </view>

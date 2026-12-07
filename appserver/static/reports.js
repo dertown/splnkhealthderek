@@ -17,7 +17,7 @@
   ];
   var BOOKS = {
     summary: {
-      title: 'Executive overview',
+      title: 'Executive Overview',
       sections: [
         { title: 'Status by area', query: 'areas', columns: AREA_COLUMNS },
         { title: 'Daily ingestion vs 7-day average (GB)', query: 'license_daily' },
@@ -83,7 +83,7 @@
       ]
     },
     knowledge: {
-      title: 'Knowledge objects',
+      title: 'Knowledge Objects',
       sections: [
         { title: 'Dashboards', query: 'ko_dashboards', params: { tok_ko_window: '30d' }, apps: true, columns: [
           { key: 'app_name', label: 'App' }, { key: 'label', label: 'Title' }, { key: 'ko_name', label: 'Name' },

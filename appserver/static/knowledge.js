@@ -98,43 +98,102 @@
     return picked;
   }
 
-  function paint(chartId, statsId, tableId, rows, columns, filter, kind) {
+  // Usage word <-> bar kind. Shape and label carry the meaning as well as colour.
+  var USAGE_KIND = { 'In use': 'use', Required: 'req', Disabled: 'off', Unused: 'unused' };
+  var KIND_USAGE = { use: 'In use', req: 'Required', off: 'Disabled', unused: 'Unused' };
+  var USAGE_HELP = {
+    use: 'In use: opened or run in the look-back.',
+    req: 'Required: a Technology Add-on or premium app that must stay on.',
+    off: 'Disabled: already turned off.',
+    unused: 'Unused: no use found in the look-back. Safe to review.'
+  };
+
+  function setFilter(usage) {
+    var box = document.getElementById('koFilter');
+    if (box) box.value = usage;
+    paintAll();
+  }
+
+  function segments(summary, showRequired) {
+    var segs = [
+      { kind: 'unused', n: summary[3].count, label: 'Unused' },
+      { kind: 'off', n: summary[2].count, label: 'Disabled' },
+      { kind: 'use', n: summary[0].count, label: 'In use' }
+    ];
+    if (showRequired) segs.push({ kind: 'req', n: summary[1].count, label: 'Required' });
+    return segs;
+  }
+
+  function paint(chartId, tableId, rows, columns, filter, kind) {
     var scoped = scopedRows(rows);
     var summary = counts(scoped);
     var filtered = shown(scoped, filter);
-    Charts.pie(document.getElementById(chartId), summary.filter(function (row) { return row.count > 0; }), 'usage', 'count', '');
-    var tiles = [
-      { val: scoped.length, lbl: hideSystem() && filter !== 'Required' ? 'Custom objects' : 'On system', kind: '' },
-      { val: summary[0].count, lbl: 'In use', kind: 'ok' }
-    ];
-    if (!hideSystem() || filter === 'Required') {
-      tiles.push({ val: summary[1].count, lbl: 'Required', kind: '' });
-    }
-    tiles.push(
-      { val: summary[2].count, lbl: 'Disabled', kind: summary[2].count ? 'warn' : '' },
-      { val: summary[3].count, lbl: 'Unused', kind: summary[3].count ? 'bad' : '' }
-    );
-    Health.stats(document.getElementById(statsId), tiles);
+    var showRequired = !hideSystem() || filter === 'Required';
+    var chart = document.getElementById(chartId);
+    if (!scoped.length) chart.innerHTML = '<p class="note">Nothing here for the apps and filter you chose.</p>';
+    else Health.stack(chart, segments(summary, showRequired), function (k) { setFilter(KIND_USAGE[k]); }, 'Objects by use');
     Health.table(document.getElementById(tableId), filtered, columns, kind ? function (row, col) {
       if (col === 'disable') disable(kind, row);
     } : null);
   }
 
+  var SECTIONS = [
+    { key: 'dash', name: 'Dashboards', sub: 'Opened in the UI', anchor: 'sec-dash' },
+    { key: 'apps', name: 'Apps', sub: 'Opened in the UI', anchor: 'sec-apps' },
+    { key: 'macros', name: 'Macros', sub: 'Used by a saved search', anchor: 'sec-macros' },
+    { key: 'lookups', name: 'Lookup files', sub: 'Used by a saved search', anchor: 'sec-lookups' }
+  ];
+
+  function barOnly(summary, showRequired) {
+    var html = '<div class="fleetbar" role="img" aria-label="Objects by use">';
+    segments(summary, showRequired).forEach(function (s) {
+      if (s.n) html += '<span class="seg ' + s.kind + '" style="flex-grow:' + s.n + '" title="' + esc(s.label + ': ' + s.n) + '"></span>';
+    });
+    return html + '</div>';
+  }
+
+  // The answer first: how much looks unused, then one bar per kind of object.
+  function paintOverview() {
+    var el = document.getElementById('stats');
+    var showRequired = !hideSystem() || (document.getElementById('koFilter').value === 'Required');
+    var total = 0, unused = 0, rowsHtml = '';
+    SECTIONS.forEach(function (sec) {
+      var scoped = scopedRows(cache[sec.key]);
+      var summary = counts(scoped);
+      total += scoped.length;
+      unused += summary[3].count;
+      rowsHtml += '<div class="kindrow"><div class="kind-name">' + esc(sec.name) + '<small>' + esc(scoped.length + ' · ' + sec.sub) + '</small></div>'
+        + (scoped.length ? barOnly(summary, showRequired) : '<span class="note">None</span>')
+        + (summary[3].count
+          ? '<button type="button" class="btn secondary" data-review="' + esc(sec.anchor) + '">Review ' + summary[3].count + ' unused</button>'
+          : '<span class="note">' + (scoped.length ? 'Nothing unused' : '') + '</span>') + '</div>';
+    });
+    var tone = !total ? '' : unused ? 'warn' : 'ok';
+    var head = !total ? 'No objects match the apps and filter you chose.'
+      : unused ? unused + ' of ' + total + ' ' + (hideSystem() ? 'custom ' : '') + 'objects look unused.'
+        : 'Nothing looks unused. All ' + total + ' ' + (hideSystem() ? 'custom ' : '') + 'objects are in use or already off.';
+    var key = '<div class="kind-key">' + ['unused', 'off', 'use'].concat(showRequired ? ['req'] : []).map(function (k) {
+      return '<span>' + Health.dot(k) + esc(USAGE_HELP[k]) + '</span>';
+    }).join('') + '</div>';
+    el.innerHTML = '<div class="verdict ' + tone + '" role="status"><p><b>' + esc(head) + '</b></p>'
+      + '<p>Unused is a prompt to look, not an instruction. Nothing is turned off until you click a Disable button and confirm.</p></div>'
+      + key + rowsHtml;
+    Array.prototype.forEach.call(el.querySelectorAll('[data-review]'), function (btn) {
+      btn.addEventListener('click', function () {
+        setFilter('Unused');
+        var target = document.getElementById(btn.getAttribute('data-review'));
+        if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  }
+
   function paintAll() {
     var filter = document.getElementById('koFilter').value || 'all';
-    var dash = scopedRows(cache.dash), apps = scopedRows(cache.apps), macros = scopedRows(cache.macros), lookups = scopedRows(cache.lookups);
-    function unused(rows) { return rows.filter(function (row) { return usageOf(row) === 'Unused'; }).length; }
-    Health.stats(document.getElementById('stats'), [
-      { val: dash.length + apps.length + macros.length + lookups.length, lbl: hideSystem() ? 'Custom objects' : 'Objects on this search head', kind: '' },
-      { val: unused(dash), lbl: 'Unused dashboards', kind: unused(dash) ? 'bad' : 'ok' },
-      { val: unused(apps), lbl: 'Unused apps', kind: unused(apps) ? 'warn' : 'ok' },
-      { val: unused(macros), lbl: 'Unused macros', kind: unused(macros) ? 'warn' : 'ok' },
-      { val: unused(lookups), lbl: 'Unused lookup files', kind: unused(lookups) ? 'warn' : 'ok' }
-    ]);
-    paint('dashChart', 'dashStats', 'dashTable', cache.dash, DASH_COLS, filter, 'dashboard');
-    paint('appChart', 'appStats', 'appTable', cache.apps, APP_COLS, filter, 'app');
-    paint('macroChart', 'macroStats', 'macroTable', cache.macros, KO_COLS, filter, 'macro');
-    paint('lookupChart', 'lookupStats', 'lookupTable', cache.lookups, LOOKUP_COLS, filter, null);
+    paintOverview();
+    paint('dashChart', 'dashTable', cache.dash, DASH_COLS, filter, 'dashboard');
+    paint('appChart', 'appTable', cache.apps, APP_COLS, filter, 'app');
+    paint('macroChart', 'macroTable', cache.macros, KO_COLS, filter, 'macro');
+    paint('lookupChart', 'lookupTable', cache.lookups, LOOKUP_COLS, filter, null);
   }
 
   function failAll(error) {

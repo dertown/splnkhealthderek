@@ -12,25 +12,20 @@ Inside the app, **Help → README** is the operator guide and **Help → About**
 
 | View | Purpose |
 | --- | --- |
-| **Executive overview** | The summary page. A verdict names the worst area. Each area card opens its dashboard, with the reason under it. Open agent findings are counted and do not change the color. GB/day vs the 7-day average, a pie of the top indexes, the last hour versus that hour's usual level, and empty hours for indexes marked active |
-| **Host Heartbeat & Instance Health** | Fleet-wide liveness: last indexed data vs last `_internal` heartbeat, each host's own heartbeat gap once it has a day of history, ingestion latency, the 24-hour 2σ baseline, and the last hour versus that same hour on earlier days. Also splunkd health, CPU/memory, and blocked queues. Self-heal lists the app's Exec Health searches that are off or missed a run, and after a confirmed click turns them on and re-runs the newest missed check |
-| **HEC Token Performance** | Events per HEC token, 1-hour rolling window, flag if a ~100 eps token sits at 0 for 5+ minutes. Handler errors list the client, token, index, and sourcetype. A flow shows client → HEC token → index, with the sourcetype on the index step. Also lists HEC token configuration load failures, line-breaking truncation, and timestamp parse warnings |
+| **Executive Overview** | The summary page, in three questions. Is everything healthy: a verdict names the worst area, a bar counts areas by status, and area cards (worst first, each with a status word and shape as well as a colour) open their dashboards with the reason under them. Open agent findings are counted and do not change the color. Is data flowing at the usual rate: GB/day vs the 7-day average and a pie of the top indexes. Is each index behaving as usual: the last hour versus that hour's usual level, and empty hours as bars for indexes marked active |
+| **Host Heartbeat & Instance Health** | A verdict, a bar of hosts by state (down, heartbeat but no data, heartbeat low, delayed, healthy), and heartbeat strips for the 12 quietest hosts (one bar per 15 minutes over 24 hours: tall green normal, short amber low, thin red silent). A worst-first host list says in plain words what each state means; click a host to focus on it. Underneath: fleet-wide liveness: last indexed data vs last `_internal` heartbeat, each host's own heartbeat gap once it has a day of history, ingestion latency, the 24-hour 2σ baseline, and the last hour versus that same hour on earlier days. Also splunkd health, CPU/memory, and blocked queues. Self-heal lists the app's Exec Health searches that are off or missed a run, and after a confirmed click turns them on and re-runs the newest missed check |
+| **HEC Token Performance** | A verdict and a worst-first token board (Silent, Quiet, Sending, with now and usual events per second and what each means). Events per HEC token, 1-hour rolling window, flag if a ~100 eps token sits at 0 for 5+ minutes. Handler errors list the client, token, index, and sourcetype. A flow shows client → HEC token → index, with the sourcetype on the index step. Also lists HEC token configuration load failures, line-breaking truncation, and timestamp parse warnings |
 | **SC4S Syslog & Edge/Ingest Processors** | Events per syslog source, Edge Processor in vs out, filter efficiency, dropped / queue metrics |
-| **Knowledge objects** | A simple inventory of dashboards, apps, macros, and lookup files on this search head. App names fill the filter as soon as the page opens; tick the apps you want to view. Ask AI to clean up sends unused counts to the saved AI provider for disable suggestions and an estimated search-head savings range (estimates, not measurements). Disable turns off a dashboard, app, or macro after you confirm. Lookup files cannot be disabled |
+| **Knowledge Objects** | A verdict (how many objects look unused), one stacked bar per kind of object (in use, required, disabled, unused; click a colour to list only those), then a simple inventory of dashboards, apps, macros, and lookup files on this search head. App names fill the filter as soon as the page opens; tick the apps you want to view. Ask AI to clean up sends unused counts to the saved AI provider for disable suggestions and an estimated search-head savings range (estimates, not measurements). Disable turns off a dashboard, app, or macro after you confirm. Lookup files cannot be disabled |
 | **Data Topology** | The map opens as a summary: site (a shared domain, or an IPv4 /16) → ingestion path → sourcetype family → index. The busiest eight of each are named, and the rest is one Other node whose count still includes that tail. Hover a node to light its path through the map. Click a site, path, family, or index to open the hosts and sourcetypes inside it. Windows stays one family on the summary. Opening it lists the sourcetypes in the index; WinEventLog and XmlWinEventLog are split by the event-log channel in the source. Click Overview to return. Feeds you expect are the `feed_catalog` lookup, kept in KV Store (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)): gone quiet, wrong sourcetype, and sources new this week. A catch-all index is any row whose state is catchall. The starting names are quarantine, lastchance, and main. Delete the ones this stack does not use. Click a host for its first/latest event and its own 24h trend (liveness stays on Host Heartbeat) |
-| **Derek+ Data Quality Agent** | Agentic loop over health tiles and learned ingest bounds (instance features, silent hosts, each host's heartbeat gap, same-hour ingest, search CPU, HEC, SC4S, Edge). A host still on its usual heartbeat whose hour is below that hour's level is a stopped input. When an AI provider is saved, it also checks the sample config and the fix check. If the suggestion is to open a Splunk support ticket, Generate fills a ticket you can copy. A human must click APPROVE or DISMISS before anything is recorded. Nothing is applied, and no ticket is filed. |
+| **Data Quality Agent** | **Fix.** One work queue of what is wrong right now, built from the health tiles and learned ingest bounds (instance features, silent hosts, each host's heartbeat gap, same-hour ingest, search CPU, HEC, SC4S, Edge). Select a problem to see the evidence, an AI suggested fix, a sample config and how to check it, and, when the suggestion is to open a Splunk support ticket, a ticket you can copy. A human must click Approve or Dismiss before anything is recorded. Nothing is applied, and no ticket is filed |
+| **Alerts** | **Be told.** 23 alerts, each one saved search that ships turned off. Grouped by area, each says what it checks and when it fires, shows whether it is on, when it last ran and fired, runs live with Check now, and asks the AI for a cause and fix. Alerts and the agent run the same checks; see [Alerts and the agent](#alerts-and-the-agent) |
 | **Reports** | Timestamped HTML report: one compilation of the statistics collected across the health pages, or a targeted report for a single dashboard, including Knowledge objects. Tick apps to limit that section. Indexed events are listed by the index being written, with events per second, hosts, and sourcetypes |
-| **AI provider setup** | Set AI provider, model, and key in the UI, then SAVE to the search-head config lookup |
+| **AI Provider Setup** | Set AI provider, model, and key in the UI, then SAVE to the search-head config lookup |
 
-Saved searches (all **disabled** on install):
+Every alert is a saved search and **ships disabled**. The Alerts page lists all of them (see [Alerts page](#alerts-page)).
 
-- Ingestion below `predict()` 95% lower bound (hourly, scores the hour that just closed)
-- Host volume 2σ drop (every 15 minutes, latest complete 15-minute bucket, zero-filled)
-- HEC token silence (every 5 minutes)
-- Host still heartbeating but not sending data (every 15 minutes)
-- Data quality agent report (hourly; health + ingest findings and proposed fixes only — no auto-fix)
-
-The app does not use cluster-manager REST, SHC captain REST, modular inputs, `indexes.conf`, or MLTK. It ships one Python search command, `bin/derekaiping.py` (standard library only), that calls the AI provider from the search head. `app.manifest` targets search heads only. Because of that command, Splunk Cloud vetting may report a manual check; run AppInspect and review it before self-service install.
+The app does not use cluster-manager REST, SHC captain REST, modular inputs, `indexes.conf`, or MLTK. It ships one Python search command, `bin/splunkiqai.py` (standard library only), that calls the AI provider from the search head. `app.manifest` targets search heads only. Because of that command, Splunk Cloud vetting may report a manual check; run AppInspect and review it before self-service install.
 
 ## Data sources
 
@@ -75,8 +70,8 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.106.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.106.spl)** — 1.7.106
-- **[splunk_exec_health-1.7.105.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.105.spl)** — previous
+- **[splunk_exec_health-1.7.109.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.109.spl)** — 1.7.109
+- **[splunk_exec_health-1.7.106.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.106.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -88,7 +83,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.106.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.109.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -113,7 +108,7 @@ Every page runs its searches as the signed-in user through the REST endpoint `/d
 | Edit the feed list and HEC token names (`exec_health_feed_catalog`, `exec_health_hec_token_map`) | write: `admin`, `sc_admin` | — |
 | Record APPROVE / DISMISS (`dq_agent_approvals`) and AI suggestions (`dq_agent_ai_suggestions`) | write: `admin`, `sc_admin` | — |
 | See or change the AI provider settings (`dq_agent_ai_config`) | `admin`, `sc_admin` only | — |
-| Run `derekaiping` (AI connection test, ASK, ticket, cleanup advice) | `admin`, `sc_admin` only | `list_storage_passwords` |
+| Run `splunkiqai` (AI connection test, ASK, ticket, cleanup advice) | `admin`, `sc_admin` only | `list_storage_passwords` |
 | Save or read the AI provider key (`storage/passwords`, realm `splunk_exec_health_ai`) | `admin`, `sc_admin` only | `list_storage_passwords` |
 | Self-heal on Host Heartbeat (enable and run this app's cache and setup searches) | write on saved searches: `admin`, `sc_admin` | `schedule_search` |
 | Disable a dashboard, macro or app from Knowledge objects | write on that object in its own app | to disable an app, a role that can manage apps (`admin` or `sc_admin`) |
@@ -159,33 +154,60 @@ Do not put SMTP passwords, Slack webhook URLs, API tokens, or HEC token **secret
 
 ## Alerts page
 
-**Reports > Alerts** (view `health_alerts`) lists 20 alerts. Seventeen are ones that the Splunk Cloud **Cloud Monitoring Console (CMC)** does not ship. Three are kept on request even though CMC has a similar alert: missing forwarders, saturated event-processing queues, and skipped search percentage. CMC's preconfigured alerts ([Use the Alerts dashboard](https://help.splunk.com/en/splunk-cloud-platform/administer/admin-manual/10.8/monitor-your-splunk-cloud-platform-deployment/use-the-alerts-dashboard)) cover HEC 503 errors, bucket size and range, cache activity transfer, Universal and Heavy forwarder end of support, high-memory searches, TLS and mTLS faults, blocked indexer queues, ingest volume, new data in `lastchanceindex`, quarantined CSV lookups, S3 scan volume, skipped searches, storage capacity, SVC utilization, and missing forwarders. Apart from those three, none is repeated here. The Monitoring Console platform alerts for memory, disk, indexer processor, search peers, licensing, and data in the catch-all index are not on this page, because the Monitoring Console already ships them.
+**Alerts** (view `health_alerts`, under **Fix and Be Told**) lists every alert this app ships: 23, in eight areas. Each is one saved search that ships with `enableSched = 0` and no email action. Open a card to see what it checks, when it fires, who set each threshold (Splunk or this app), its documentation, and when it last ran and fired. **Check now** runs the same search live; **Ask AI: cause and fix** explains a result. Use **Show** and **Find** to narrow the list.
+
+The alerts were compared with the Splunk Cloud **Cloud Monitoring Console (CMC)** preconfigured alerts ([Use the Alerts dashboard](https://help.splunk.com/en/splunk-cloud-platform/administer/admin-manual/10.8/monitor-your-splunk-cloud-platform-deployment/use-the-alerts-dashboard)): HEC 503 errors, bucket size and range, cache activity transfer, Universal and Heavy forwarder end of support, high-memory searches, TLS and mTLS faults, blocked indexer queues, ingest volume, new data in `lastchanceindex`, quarantined CSV lookups, S3 scan volume, skipped searches, storage capacity, SVC utilization, and missing forwarders. Only three overlap, and they are kept on request: missing forwarders, saturated event-processing queues, and skipped search percentage. The Monitoring Console platform alerts for memory, disk, indexer processor, search peers, licensing, and data in the catch-all index are not here, because the Monitoring Console already ships them.
 
 | Area | Alerts | Built from |
 | --- | --- | --- |
-| Index hygiene | Data landing in the default index (main) · Events sent to an index that does not exist | Splunk documentation on default indexes and `indexes.conf` |
-| Data onboarding | Event-processing issues (line breaking, timestamps, line merging) | Monitoring Console Data Quality dashboard (a dashboard, not an alert) |
-| Forwarders, indexing, search (kept on request) | Missing forwarders · Saturated event-processing queues · Skipped search percentage above 25% | Splunk Monitoring Console platform alerts and the Splunk Cloud Health dashboard; CMC has its own version of each |
-| Splunk IQ verdict | Executive overview shows a RED area | Executive overview |
-| Ingestion | Index volume below its usual for this hour · Expected index received no events in the last full hour | Executive overview, Data Topology feed catalog |
-| Hosts | Host quieter than its own heartbeat pattern · Ingestion latency high or clock ahead | Host Heartbeat & Instance Health |
-| HEC | HEC requests rejected by the collector (503 left out) · HEC token configuration failed to load | HEC Token Performance |
-| SC4S and Edge Processor | SC4S syslog source gone quiet · SC4S error or warning messages · Edge Processor queue filling or failing to export · Edge Processor receiving events but sending none | SC4S Syslog & Edge/Ingest Processors |
+| Summary | Executive overview shows a RED area (the roll-up) · Open Data Quality Agent findings (one digest) | Executive overview, Data Quality Agent |
+| Ingestion volume | Ingestion below the predicted lower bound · Index volume below its usual for this hour · Expected index received no events in the last full hour | Executive overview, Data Topology feed catalog |
 | Feeds you expect | Expected feed gone quiet or missing · Expected feed arriving with the wrong sourcetype | Data Topology feed catalog |
-| Splunk IQ | Cache or setup search skipped or failed | Host Heartbeat & Instance Health (Self-heal) |
+| Hosts and forwarders | Host silent, down, or off its usual pattern · Host volume far below its own last 24 hours · Ingestion latency high or clock ahead · Missing forwarders (kept on request) | Host Heartbeat & Instance Health; the Monitoring Console Forwarders reference |
+| Index and data onboarding | Data landing in the default index (main) · Events sent to an index that does not exist · Event-processing issues (line breaking, timestamps, line merging) | Splunk documentation on default indexes and `indexes.conf`; Monitoring Console Data Quality dashboard |
+| HEC | HEC token went silent · HEC requests rejected by the collector (503 left out) · HEC token configuration failed to load | HEC Token Performance |
+| SC4S and Edge Processor | SC4S syslog source gone quiet · SC4S error or warning messages · Edge Processor queue filling, failing to export, or sending nothing | SC4S Syslog & Edge/Ingest Processors |
+| Platform | Saturated event-processing queues (kept on request) · Skipped search percentage above 25% (kept on request) · Splunk IQ cache or setup search skipped or failed | Monitoring Console platform alerts, Splunk Cloud Health dashboard, Self-heal |
 
-The alerts built from a dashboard run that panel's own SPL, then keep the rows the panel colors red, so the card and the dashboard agree. Each card says which thresholds are Splunk's and which are this app's own choice. The five **Exec Health - …** alerts listed under Saved searches are separate: they stay where they are and are not repeated on this page.
+The alerts built from a dashboard run that panel's own SPL, then keep the rows the panel colors red, so the card and the dashboard agree.
 
-- They are saved searches named **Exec Health Alert - …**. They ship with `enableSched = 0` and no email action. Self-heal does not turn them on, because it only touches **Exec Health - …** searches. Enable them in **Settings > Searches, reports, and alerts**.
+- They are saved searches named **Exec Health Alert - …**, except four that keep the names they shipped with so an install that already turned one on keeps its schedule and email action: **Exec Health - Ingestion below predicted lower bound**, **Host volume 2-sigma drop**, **HEC token silence**, and **Data quality agent report** (the digest). All ship off. Self-heal does not turn any of them on, because it only touches the **Exec Health Cache - …** and **Exec Health Setup - …** searches. Enable them in **Settings > Searches, reports, and alerts**.
 - Two macros apply, set in `local/macros.conf`:
   - `exec_health_default_index`: default `index=main`.
   - `exec_health_main_expected`: the data you do expect in main. The default matches nothing.
-- Other thresholds reuse the dashboards' settings: `exec_health_sigma`, `exec_health_season_samples`, `exec_health_heartbeat_samples`, `exec_health_latency_sec`, `exec_health_silence_sec`, `exec_health_sc4s`, and `exec_health_edge_mstats`. The feed alerts read the `feed_catalog` you edit on Data Topology, so a catalog with nothing marked active or no `min_silence_minutes` stays quiet.
+- Other thresholds reuse the dashboards' settings: `exec_health_sigma`, `exec_health_season_samples`, `exec_health_heartbeat_samples`, `exec_health_latency_sec`, `exec_health_silence_sec`, `exec_health_hec_baseline_eps`, `exec_health_hec_silence_min`, `exec_health_sc4s`, and `exec_health_edge_mstats`. The feed alerts read the `feed_catalog` you edit on Data Topology, so a catalog with nothing marked active or no `min_silence_minutes` stays quiet.
 - The RED-area alert reads the status-by-area cache and ignores rows older than 60 minutes. It needs the **Exec Health Cache - Status by area** search, which ships enabled.
-- For each alert, the page shows whether it is enabled, its last run (from the scheduler log), when it last fired (from `alert_fired` in `_audit`), and how often it fired in the last 7 days. **Check now** runs the same search live. Alerts that fired load their results automatically.
-- **Ask AI: cause and fix** appears when an alert has results. It sends the alert's description and up to 25 result rows to the saved AI provider (`alert_ai`, a click-only search through `| derekaiping`). The reply gives the likely cause, a suggested fix, how to confirm it, and a confidence. For wrong-index data, it gives the `inputs.conf` `index =` change, the HEC token's default index, or a `props.conf`/`transforms.conf` `_MetaData:Index` route. The reply is shown on the page only. It is not stored, and nothing in Splunk is changed.
+- For each alert, the page shows whether it is on, its last run (from the scheduler log), when it last fired (from `alert_fired` in `_audit`), and how often it fired in the last 7 days. **Check now** runs the same search live. Alerts that fired load their results automatically.
+- **Ask AI: cause and fix** appears when an alert has results. It sends the alert's description and up to 25 result rows to the saved AI provider (`alert_ai`, a click-only search through `| splunkiqai`). The reply gives the likely cause, a suggested fix, how to confirm it, and a confidence. For wrong-index data, it gives the `inputs.conf` `index =` change, the HEC token's default index, or a `props.conf`/`transforms.conf` `_MetaData:Index` route. The reply is shown on the page only. It is not stored, and nothing in Splunk is changed.
 
-## Derek+ Data Quality Agent
+### Alerts and the agent
+
+Alerts and the Data Quality Agent answer different questions. An alert **tells you** something broke, on a schedule, whether or not anyone has the app open. The agent **helps you fix** it: it runs the checks live, adds a likely cause, a sample config, and a ticket draft, and records your decision. Both are built from the same search cores in `tools/build_dashboards.py`, so for a given check they cannot disagree.
+
+| Check | Alert | Agent finding |
+| --- | --- | --- |
+| Host stopped (heartbeat gap, stopped input, down, data silent) | Host silent, down, or off its usual pattern | The four host findings |
+| Host volume 2σ below its last 24 hours | Host volume far below its own last 24 hours | Host volume below learned 2-sigma bound |
+| Total ingest below `predict()` | Ingestion below the predicted lower bound | Ingestion below learned predict() bound |
+| Index below its usual for this hour | Index volume below its usual for this hour | Index volume below the usual level for this hour, or, while an index has fewer than `exec_health_season_samples` days of that hour, below its 7-day moving average |
+| HEC token silent | HEC token went silent | HEC token silent vs learned baseline |
+| SC4S errors | SC4S error or warning messages (last hour) | SC4S / syslog errors (last 15 minutes) |
+| Edge Processor unhealthy | Edge Processor queue filling, failing to export, or sending nothing | Edge / Ingest Processor queue or export unhealthy |
+| Instance health feature, search CPU, no live events, daily ingest below its average | None. The digest covers them | Four findings |
+| Data in the wrong index, missing index, event-processing issues, HEC rejects, feeds you expect, forwarders, queues, skipped searches, this app's own searches | One alert each | None. These read log lines and the catalog, not a baseline |
+
+How the overlap is handled:
+
+- **One definition per check.** The Edge Processor check, for example, is one constant that both the alert and the agent finding read. The host check is the agent's own, so the alert lists the same hosts the queue does.
+- **One alert per decision.** Alerts that sent you to the same place were merged. The three Edge Processor failures (export errors, queue 80% full, events in with none out) are one alert. The four ways a host can stop are one alert. Alerts that need different people stay separate, such as a feed that went quiet and a feed with the wrong sourcetype.
+- **The digest repeats the rest.** **Open Data Quality Agent findings** (saved search **Exec Health - Data quality agent report**) emails every open finding. Turn on the digest for one email, or the separate alerts to route by team. Both together send the same problem twice. Each card marked **Also in the agent** names the finding it repeats.
+- **The agent says which alert watches a problem.** Step 2 on the agent page names the alert for the problem you picked and links to the Alerts page.
+- **No duplicate rows in the queue.** An index is judged by its same-hour level once it has enough history, and by its 7-day moving average only until then.
+- **The roll-up is a summary.** The RED-area alert goes RED when any check in the area does, so it repeats the detail alerts by design. Turn it on alone for one short message.
+
+Upgrading from 1.7.106 or earlier: **Exec Health Alert - Host quieter than its own heartbeat pattern**, **Edge Processor queue filling or failing to export**, **Edge Processor receiving events but sending none**, and **Exec Health - Host data silent with heartbeat** no longer exist. The first and last are covered by **Host silent, down, or off its usual pattern**, and the Edge pair by **Edge Processor queue filling, failing to export, or sending nothing**. If you turned any of them on in `local/savedsearches.conf`, remove that stanza and turn on the new alert.
+
+## Splunk IQ Data Quality Agent
 
 The agent is a **search-head loop**. It ships with **LOCAL** AI mode (no outbound LLM, no keys in the install package). You can optionally configure a provider (OpenAI, Cisco AI Defense, Azure OpenAI, Anthropic, or a custom OpenAI-compatible proxy). Each cycle:
 
@@ -205,26 +227,28 @@ Selecting a row also shows a **sample config** for that kind of problem: which f
 
 The agent **cannot** restart forwarders, edit `inputs.conf`, rotate HEC tokens, or change indexes. UF / HEC / index repairs stay runbooks.
 
-To work a suggestion:
+The page is laid out as six steps, top to bottom. To work a problem:
 
-1. Filter if you want (or leave `all`) and click a work-queue row, then **Approve** or **Dismiss** in that row.
-2. Read **This suggestion** — likely cause, suggested fix, and where to act.
-3. Click **Approve** or **Dismiss** in the row. The recorded decision panel fills and the queue row turns green. Search does not open. This app sets `outputlookup` `is_risky = false` in `default/commands.conf` so Splunk Cloud will run that write on the dashboard.
-4. If an AI provider is saved, selecting a row asks it automatically and fills **AI suggested fix** under the playbook fix. clicking the **Fix** cell in a row asks again. Search does not open.
+1. **Pick a problem.** Filter if you want (or leave `all`) and click a row in the work queue.
+2. **What is wrong.** Read the severity, evidence, likely cause, suggested fix, and where to act. A note names the alert that watches the same problem, and links to the Alerts page.
+3. **Suggested fix.** If an AI provider is saved, selecting a row asks it automatically and fills this step. Click the **Fix** cell in the row to ask again.
+4. **Sample config and how to check the fix.** Which file to change, the sample, and a command and search to confirm. If a provider is saved, it validates them.
+5. **Support ticket.** Shown only when the suggestion is to open a Splunk support ticket. **Generate** fills the template, **Copy** puts it on the clipboard. Nothing is filed.
+6. **Your recorded decision.** Click **Approve** or **Dismiss** in the queue row. The decision panel fills and the row turns green. Search does not open. This app sets `outputlookup` `is_risky = false` in `default/commands.conf` so Splunk Cloud will run that write on the dashboard.
 
-Enable **Exec Health - Data quality agent report** if you want open findings emailed. Never put HEC token secrets or webhook URLs in the lookups. The AI key is entered on **AI provider setup** only.
+Turn on the **Open Data Quality Agent findings** digest (saved search **Exec Health - Data quality agent report**) if you want open findings emailed, and see [Alerts and the agent](#alerts-and-the-agent) before also turning on the separate alerts. Never put HEC token secrets or webhook URLs in the lookups. The AI key is entered on **AI provider setup** only.
 
 ### Optional AI provider
 
 Use **Configure → AI provider** (or click the AI provider tile on the agent dashboard). Fill in **AI provider**, pick a **model** from the dropdown, enter the **API key**, then click **SAVE**. Search does not open. The key goes to Splunk's credential store (`storage/passwords`, app `splunk_exec_health`, realm `splunk_exec_health_ai`, name `provider_api_key`), where it is encrypted and **survives app updates**. The provider and model go to KV Store collection `dq_agent_ai_config`, which records only that a key is stored (`api_key=stored`) and its length (`key_len`). Saving then runs a **connection test** ping. Dashboards show **SET** / **MISSING**, not the key. Setup status is **READY** / **FAILED** / **LOCAL**. The connection tile is **PASS** / **TESTING** / **FAIL** / **SKIP**. Leave the key field blank on later saves to keep the stored value.
 
 1. Pick OpenAI / Cisco AI Defense / Azure OpenAI / Anthropic / custom, pick a **model** from the dropdown, enter the key, click **SAVE**.
-2. SAVE sends one short ping **directly from the search head** to the provider with `| derekaiping` (`bin/derekaiping.py`). Anthropic pings `https://api.anthropic.com/v1/messages` with `x-api-key` and a Claude model. No webhook, alert, or gateway is involved.
+2. SAVE sends one short ping **directly from the search head** to the provider with `| splunkiqai` (`bin/splunkiqai.py`). Anthropic pings `https://api.anthropic.com/v1/messages` with `x-api-key` and a Claude model. No webhook, alert, or gateway is involved.
 3. The connection tile is **PASS** when the provider replied, or **FAIL** with the provider's reason (for example HTTP 401 means the key was rejected). Splunk Cloud must allow outbound HTTPS to the provider host; if the reason says it cannot reach the provider, ask Splunk Support to allow it.
 4. On the agent dashboard, select a finding; the ask runs automatically. The reply is stored with the request and shown under **AI suggested fix**.
 5. Pick **None** and SAVE to turn the provider off. Leave the key field blank to keep a key that is already stored.
 
-**Permissions for the key.** The REST handler `bin/healthdash.py` writes the key to `storage/passwords` as the signed-in user when SAVE is clicked, and `bin/derekaiping.py` reads it back as the user running the search. Both need:
+**Permissions for the key.** The REST handler `bin/healthdash.py` writes the key to `storage/passwords` as the signed-in user when SAVE is clicked, and `bin/splunkiqai.py` reads it back as the user running the search. Both need:
 
 - the `list_storage_passwords` capability (sc_admin and admin have it; grant it to any other role that should save the key or use AI suggestions), and
 - the `[passwords]` access in `metadata/default.meta`: read and write for `admin` and `sc_admin` only. Add a role there (or in `local.meta`) to let it use the stored key.
@@ -235,7 +259,7 @@ If the user lacks these, SAVE shows *The API key could not be saved to the crede
 
 Until you SAVE in the UI, macros `exec_health_ai_*` remain the fallback (default `off`). HEC token secrets and webhook URLs still do not belong in this app.
 
-How the key is kept out of searches: the key typed on the setup page goes only to the REST handler, which stores it in `storage/passwords`. No search ever carries the key, so it is not in `_audit` or the job inspector; the searches get only its length in the `tok_cfg_save` latch. `tools/validate_keys.py` fails if a catalog search uses `$tok_cfg_key$` again. `derekaiping` reads the key from `storage/passwords` with the session key Splunk passes to the command, not from the result row. The command drops the key from its output, redacts it from error text, uses the system TLS trust store with TLS 1.2 or later, does not follow redirects, and refuses non-HTTPS, loopback, and link-local endpoints. It has no embedded keys or certificates.
+How the key is kept out of searches: the key typed on the setup page goes only to the REST handler, which stores it in `storage/passwords`. No search ever carries the key, so it is not in `_audit` or the job inspector; the searches get only its length in the `tok_cfg_save` latch. `tools/validate_keys.py` fails if a catalog search uses `$tok_cfg_key$` again. `splunkiqai` reads the key from `storage/passwords` with the session key Splunk passes to the command, not from the result row. The command drops the key from its output, redacts it from error text, uses the system TLS trust store with TLS 1.2 or later, does not follow redirects, and refuses non-HTTPS, loopback, and link-local endpoints. It has no embedded keys or certificates.
 
 ## Tune thresholds
 
@@ -365,8 +389,8 @@ python3 tools/validate_keys.py
 bash tools/package.sh
 ```
 
-`tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` and `bin/healthdash.py` as the only Python, and no `local/` or `tools/`. AppInspect 4.x under Python 3.10 should report 0 failures under both the `cloud` and `private_app` tags. The warnings it still shows are expected: `collections.conf` is present (informational), the two Python files are Python 3 only, the `[outputlookup]` stanza in `commands.conf` overrides a built-in that has no script of its own, and two checks (binary compatibility and symlinks) only run on Linux or through the AppInspect API. Validate Cloud self-service install with AppInspect 4.x:
+`tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/splunkiqai.py` and `bin/healthdash.py` as the only Python, and no `local/` or `tools/`. AppInspect 4.x under Python 3.10 should report 0 failures under both the `cloud` and `private_app` tags. The warnings it still shows are expected: `collections.conf` is present (informational), the two Python files are Python 3 only, the `[outputlookup]` stanza in `commands.conf` overrides a built-in that has no script of its own, and two checks (binary compatibility and symlinks) only run on Linux or through the AppInspect API. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.106.spl --mode precert --included-tags cloud --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.109.spl --mode precert --included-tags cloud --included-tags private_app
 ```

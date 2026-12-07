@@ -1,3 +1,3 @@
 <view template="splunk_exec_health:/static/agent.html" type="html" isDashboard="true" isVisible="true">
-  <label>Derek+ Data Quality Agent</label>
+  <label>Splunk IQ Data Quality Agent</label>
 </view>

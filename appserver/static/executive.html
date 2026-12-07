@@ -3,50 +3,58 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.106">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.109">
 </head>
 <body>
 <div class="page">
   <div class="hero">
-    <h1>Executive overview</h1>
-    <p class="tagline">The worst area sets the color of the estate. Open a card for that area. Findings are counted here and worked on the Data Quality Agent page.</p>
-    <div class="hero-meta"><a id="queue" href="#">Work queue</a></div>
+    <h1>Executive Overview</h1>
+    <p class="tagline">Is the Splunk estate healthy right now? The answer comes first, then the areas behind it, then how much data is flowing. The worst area sets the colour of the whole estate. Open any area card to see its detail and what to do.</p>
+    <div class="hero-meta"><a id="queue" href="#">Work queue</a><span>·</span><a href="#areas">Areas</a><span>·</span><a href="#volume">Data volume</a><span>·</span><a href="#usual">Usual hour</a></div>
   </div>
-  <div class="section">
-    <h2 class="section-title" data-help="The color of the estate is the worst area below. Green means every area with a signal is healthy. Yellow means watch. Red means that area needs a person. A missing signal does not change the color.">Estate</h2>
-    <div class="verdict" id="verdict"><h3>Loading the estate</h3><p>Reading hosts, data flow, HEC, and SC4S.</p></div>
+
+  <h2 class="page-group">Is everything healthy?</h2>
+  <div id="verdict" aria-live="polite"><div class="verdict"><p><b>Reading the estate…</b></p><p>Hosts, data flow, HEC, and SC4S.</p></div></div>
+  <div id="areaBar"></div>
+
+  <div class="section" id="areas">
+    <h2 class="section-title" data-help="One card for each area, worst first. The colour, shape, and word are that area's status. Click a card to open its page. The Data Quality Agent card counts open findings and does not change the estate colour, because those findings come from these same signals.">Areas, worst first</h2>
+    <div class="areagrid" id="areaGrid"><p class="note">Loading areas.</p></div>
   </div>
+
+  <h2 class="page-group" id="volume">Is data flowing at the usual rate?</h2>
   <div class="stats-row" id="stats"><div class="stat"><div class="val">…</div><div class="lbl">Loading</div></div></div>
-  <div class="section">
-    <h2 class="section-title" data-help="One card for each area. The color is that area's status. Click a card to open its page. The agent card counts open findings and does not change the estate color, because those findings come from these same signals.">Areas</h2>
-    <div class="cards" id="areas"><p class="note">Loading areas.</p></div>
-  </div>
-  <div class="section">
-    <h2 class="section-title" data-help="Why each area has its color, worst first. Each reason is the same check used on that area's own page.">Why, worst first</h2>
-    <div id="areaTable"><p class="note">Loading the reasons.</p></div>
-  </div>
   <div class="two">
     <div class="section">
       <h2 class="section-title" data-help="Gigabytes indexed each complete day, next to the average of the previous 7 days. A rise or a drop is judged against that average. There is no fixed license line.">Daily ingestion vs 7-day average (GB)</h2>
+      <p class="section-sub">A line far above or below its average is the change to look at.</p>
       <div id="ingest"><p class="note">Loading license usage.</p></div>
     </div>
     <div class="section">
       <h2 class="section-title" data-help="Which indexes used the most license, in gigabytes, over the last 7 complete days.">Top indexes by license usage (GB, last 7 days)</h2>
+      <p class="section-sub">Where the licence is going.</p>
       <div id="pie"><p class="note">Loading indexes.</p></div>
     </div>
   </div>
+
+  <h2 class="page-group" id="usual">Is each index behaving as it usually does?</h2>
   <div class="section">
     <h2 class="section-title" data-help="The last complete hour for each index, compared with that same hour on earlier days. Below means the hour is under its own usual level. An index with fewer than 6 days of this hour stays on the 7-day average and is marked Learning.">Last hour vs the usual hour, by index</h2>
-    <div id="indexSeason"><p class="note">Loading the same-hour baseline.</p></div>
+    <p class="section-sub">Each index is compared with itself at the same hour of the day, so a quiet night is not a problem.</p>
+    <div id="seasonBar"></div>
+    <details class="fold" id="seasonFold">
+      <summary>Show every index</summary>
+      <div id="indexSeason"><p class="note">Loading the same-hour baseline.</p></div>
+    </details>
   </div>
   <div class="section">
     <h2 class="section-title" data-help="Hours in the last 7 days with no events, for indexes you marked as active feeds. An index that sent nothing at all counts as empty for the whole week.">Empty hours by index</h2>
-    <p class="note">Only indexes marked active in the feed list. A catch-all or a feed turned off on purpose is not included.</p>
+    <p class="section-sub">Only indexes marked active in the feed list. A catch-all or a feed turned off on purpose is not included. A longer bar means more silent hours out of the last 168.</p>
     <div id="emptyHours"><p class="note">Loading empty hours.</p></div>
   </div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.106"></script>
-<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.106"></script>
-<script src="../../static/app/splunk_exec_health/executive.js?v=1.7.106"></script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/executive.js?v=1.7.109"></script>
 </body>
 </html>

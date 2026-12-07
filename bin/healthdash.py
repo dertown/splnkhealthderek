@@ -12,7 +12,7 @@ save_config this handler writes it to Splunk's credential store
 (storage/passwords, app splunk_exec_health, realm CRED_REALM, user CRED_NAME) as
 the signed-in user, and the search only sees its length in tok_cfg_save. That
 needs the list_storage_passwords capability and write access to [passwords] in
-metadata/default.meta. bin/derekaiping.py reads the key back from there.
+metadata/default.meta. bin/splunkiqai.py reads the key back from there.
 
 The one change to Splunk configuration is the self-heal on Host Heartbeat. Its
 plan (GET) changes nothing. Its apply (POST, after a click that confirms it)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a Splunk Cloud .spl (bin/derekaiping.py only, no local/, search-head only).
+# Build a Splunk Cloud .spl (bin/splunkiqai.py only, no local/, search-head only).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,14 +53,14 @@ find "$STAGING/$APP_ID" \( -name '.DS_Store' -o -name '._*' -o -name '*.pyc' \) 
 find "$STAGING/$APP_ID" -type f -exec chmod 644 {} \;
 find "$STAGING/$APP_ID" -type d -exec chmod 755 {} \;
 
-bad=$(find "$STAGING/$APP_ID" -type f \( -name '*.py' -o -name '*.pyc' \) ! -path "$STAGING/$APP_ID/bin/derekaiping.py" ! -path "$STAGING/$APP_ID/bin/healthdash.py")
+bad=$(find "$STAGING/$APP_ID" -type f \( -name '*.py' -o -name '*.pyc' \) ! -path "$STAGING/$APP_ID/bin/splunkiqai.py" ! -path "$STAGING/$APP_ID/bin/healthdash.py")
 if [[ -n "$bad" ]]; then
-  echo "Package may contain only bin/derekaiping.py and bin/healthdash.py as Python" >&2
+  echo "Package may contain only bin/splunkiqai.py and bin/healthdash.py as Python" >&2
   echo "$bad" >&2
   exit 1
 fi
-if [[ ! -f "$STAGING/$APP_ID/bin/derekaiping.py" || ! -f "$STAGING/$APP_ID/bin/healthdash.py" ]]; then
-  echo "bin/derekaiping.py is missing from the package" >&2
+if [[ ! -f "$STAGING/$APP_ID/bin/splunkiqai.py" || ! -f "$STAGING/$APP_ID/bin/healthdash.py" ]]; then
+  echo "bin/splunkiqai.py is missing from the package" >&2
   exit 1
 fi
 if [[ -d "$STAGING/$APP_ID/local" || -d "$STAGING/$APP_ID/tools" ]]; then
@@ -85,7 +85,7 @@ with tarfile.open(path, "r:gz") as tar:
     names = tar.getnames()
     for member in tar.getmembers():
         name = member.name
-        if (name.endswith(".py") and name not in ("splunk_exec_health/bin/derekaiping.py", "splunk_exec_health/bin/healthdash.py")) or "/tools/" in name + "/" or "/local/" in name + "/" or "/._" in name or name.endswith(".git"):
+        if (name.endswith(".py") and name not in ("splunk_exec_health/bin/splunkiqai.py", "splunk_exec_health/bin/healthdash.py")) or "/tools/" in name + "/" or "/local/" in name + "/" or "/._" in name or name.endswith(".git"):
             disallowed.append(name)
         if member.isfile() and (member.mode & 0o111):
             disallowed.append(f"{name} (executable)")
@@ -99,7 +99,7 @@ required = [
     "splunk_exec_health/README.md",
     "splunk_exec_health/default/app.conf",
     "splunk_exec_health/metadata/default.meta",
-    "splunk_exec_health/bin/derekaiping.py",
+    "splunk_exec_health/bin/splunkiqai.py",
 ]
 missing = [item for item in required if item not in names]
 if missing:

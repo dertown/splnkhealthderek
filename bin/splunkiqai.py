@@ -1,4 +1,4 @@
-"""Derek+ AI provider call, run from the search head.
+"""Splunk IQ AI provider call, run from the search head.
 
 Streaming search command (chunked protocol v2, standard library plus Splunk's own
 splunk.rest). Each input row supplies provider, model, endpoint, ai_brief, and
@@ -45,7 +45,7 @@ ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_MODEL = "gpt-4o-mini"
 PING_PROMPT = "Reply with the single word PONG. Do not request secrets."
 SYSTEM_PROMPT = (
-    "You are Derek+ Health Agent. Diagnose Splunk ingestion and infrastructure health. "
+    "You are Splunk IQ Health Agent. Diagnose Splunk ingestion and infrastructure health. "
     "Do not request secrets. Do not claim you applied a Splunk change. "
     "Reply in short sections, each starting with a bold heading such as **Root cause:**, "
     "**Confidence:** and **Admin steps:**. Follow any output format the user message asks for."
@@ -497,7 +497,7 @@ def main():
             out_body = transform(body) if body.strip() else ""
             write_chunk(stdout, {"finished": bool(meta.get("finished"))}, out_body)
         except Exception as exc:  # noqa: BLE001
-            write_chunk(stdout, {"finished": True, "error": "derekaiping failed: %s" % type(exc).__name__})
+            write_chunk(stdout, {"finished": True, "error": "splunkiqai failed: %s" % type(exc).__name__})
             return 1
         if meta.get("finished"):
             return 0

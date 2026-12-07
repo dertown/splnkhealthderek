@@ -3,36 +3,60 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.106">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.109">
 </head>
 <body>
 <div class="page">
   <div class="hero">
     <h1>Alerts</h1>
-    <p class="tagline">Alerts beyond the Cloud Monitoring Console, plus three it also ships that are kept here: missing forwarders, saturated queues, and skipped searches. Six come from Splunk documentation on index hygiene, data onboarding, and platform health. The rest are built from this app's own dashboards: ingestion against its usual hour, hosts, HEC, SC4S, Edge Processor, the feeds you expect, and this app's own searches. They ship turned off. When one has results, the AI assistant explains the likely cause and suggests a fix. Nothing on this page changes Splunk.</p>
-    <div class="hero-meta"><a id="reports" href="#">Reports</a><span>·</span><a id="setup" href="#">AI provider setup</a><span>·</span><a id="home" href="#">Executive overview</a></div>
+    <p class="tagline">Know when something breaks. Each alert is one saved search in this app. They all ship turned off, so nothing emails or pages until you choose. Open an alert to see what it checks and why it fires, run it now, and ask the AI assistant for a cause and a fix. Nothing on this page changes Splunk.</p>
+    <div class="hero-meta"><a id="agent" href="#">Data Quality Agent</a><span>·</span><a id="reports" href="#">Reports</a><span>·</span><a id="setup" href="#">AI Provider Setup</a><span>·</span><a id="home" href="#">Executive Overview</a></div>
+  </div>
+  <div class="fit" aria-label="How alerts and the Data Quality Agent fit together">
+    <div>
+      <div class="fit-kicker">This page</div>
+      <h3>Alerts tell you</h3>
+      <p>Scheduled in the background. Turn on the ones you want and add an email or other action in Splunk Web. One alert per kind of problem, so each can go to the right team.</p>
+    </div>
+    <div class="fit-agent">
+      <div class="fit-kicker">Data Quality Agent</div>
+      <h3>The agent helps you fix</h3>
+      <p>Runs the same checks live, lists what is open, and for each problem gives a cause, a sample config, a support ticket draft, and a place to record Approve or Dismiss. <a id="agent2" href="#">Open the agent</a>.</p>
+    </div>
+    <div>
+      <div class="fit-kicker">Choose one</div>
+      <h3>One digest, or separate alerts</h3>
+      <p>The digest under Summary repeats every alert marked <b>Also in the agent</b>. Turn on the digest for one email, or the separate alerts to route by team. Both together send the same problem twice.</p>
+    </div>
   </div>
   <div class="controls no-print">
     <label class="fld">Show
       <select id="filter">
         <option value="all">All alerts</option>
         <option value="results">With results or fired</option>
-        <option value="enabled">Enabled</option>
+        <option value="enabled">Turned on</option>
+        <option value="disabled">Turned off</option>
       </select>
+    </label>
+    <label class="fld">Find
+      <input id="find" class="search-box" type="search" placeholder="Name, area, or what it checks" maxlength="64" autocomplete="off">
     </label>
     <button class="btn" id="checkAll" type="button">Check all now</button>
     <button class="btn secondary" id="refresh" type="button">Refresh status</button>
     <span class="note" id="status"></span>
   </div>
   <div class="stats-row" id="stats"><div class="stat"><div class="val">…</div><div class="lbl">Loading</div></div></div>
-  <p class="note">To turn an alert on, open <b>Settings &gt; Searches, reports, and alerts</b>, filter to this app, find the <b>Exec Health Alert - …</b> search, edit its schedule, and add the alert action you want. Self-heal on Host Heartbeat does not turn these on. Two cards use macros you can set in <code>local/macros.conf</code> (or <b>Settings &gt; Advanced search &gt; Search macros</b>): <code>exec_health_default_index</code> and <code>exec_health_main_expected</code>. Cards built from a dashboard use the same settings as that dashboard, and the feed cards read your feed catalog on Data Topology.</p>
+  <details class="howto">
+    <summary>How to turn an alert on</summary>
+    <p>Open <b>Settings &gt; Searches, reports, and alerts</b>, filter to this app, find the saved search named on the alert, edit its schedule, and add the alert action you want. Self-heal on Host Heartbeat does not turn these on. A few alerts use macros you can set in <code>local/macros.conf</code> (or <b>Settings &gt; Advanced search &gt; Search macros</b>): <code>exec_health_default_index</code> and <code>exec_health_main_expected</code>. The rest use the same settings as the dashboard they came from, and the feed alerts read your feed catalog on Data Topology.</p>
+  </details>
   <div class="section">
-    <h2 class="section-title" data-help="Each card is one saved search in this app. Enabled comes from the saved search: scheduled and not disabled. Last ran comes from the scheduler log and Last fired from the alert_fired records in _audit, both over the last 7 days. Check now runs the same search live over the window shown and lists what it finds. Ask AI sends the alert's description and up to 25 result rows to the saved AI provider. The reply comes back to this page only. It is not stored, and nothing in Splunk is changed.">Alerts</h2>
+    <h2 class="section-title" data-help="Each alert is one saved search in this app. Turned on comes from the saved search: scheduled and not disabled. Last ran comes from the scheduler log and Last fired from the alert_fired records in _audit, both over the last 7 days. Check now runs the same search live over the window shown and lists what it finds. Ask AI sends the alert's description and up to 25 result rows to the saved AI provider. The reply comes back to this page only. It is not stored, and nothing in Splunk is changed.">Alerts by area</h2>
     <div id="alerts"><p class="note">Loading alerts.</p></div>
   </div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.106"></script>
-<script src="../../static/app/splunk_exec_health/alerts_catalog.js?v=1.7.106"></script>
-<script src="../../static/app/splunk_exec_health/alerts.js?v=1.7.106"></script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/alerts_catalog.js?v=1.7.109"></script>
+<script src="../../static/app/splunk_exec_health/alerts.js?v=1.7.109"></script>
 </body>
 </html>

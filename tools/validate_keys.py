@@ -280,7 +280,7 @@ def check_ko_required() -> None:
 def check_shared_constants() -> None:
     """Cloud allows only two scripts, so constants both use are copied and must agree."""
     found = {}
-    for script in ("healthdash.py", "derekaiping.py"):
+    for script in ("healthdash.py", "splunkiqai.py"):
         text = (ROOT / "bin" / script).read_text(encoding="utf-8")
         found[script] = {name: value for name, value in re.findall(r'^(APP|CRED_REALM|CRED_NAME) = "([^"]*)"$', text, re.M)}
     for name in ("APP", "CRED_REALM", "CRED_NAME"):
@@ -345,7 +345,7 @@ def check_collections() -> None:
 COMMANDS_CONF_KEYS = {"is_risky", "chunked", "filename", "python.version", "python.required", "local"}
 # AppInspect 4.4+ (Cloud) fails any Python-backed stanza without these.
 PYTHON_REQUIRED_ALLOWED = {"3.13", "3.14"}
-COMMANDS_CONF_STANZAS = {"outputlookup", "derekaiping"}
+COMMANDS_CONF_STANZAS = {"outputlookup", "splunkiqai"}
 
 
 def check_commands_conf() -> None:
@@ -364,15 +364,15 @@ def check_commands_conf() -> None:
         required = {v.strip() for v in keys.get("python.required", "").split(",") if v.strip()}
         if not required or not required <= PYTHON_REQUIRED_ALLOWED:
             err("commands.conf", f"[{stanza}] needs python.required set to 3.13 and/or 3.14 for AppInspect Cloud vetting")
-    cmd = conf.get("derekaiping", {})
+    cmd = conf.get("splunkiqai", {})
     if not cmd:
-        err("commands.conf", "missing [derekaiping] stanza")
+        err("commands.conf", "missing [splunkiqai] stanza")
     else:
         if cmd.get("chunked") != "true" or cmd.get("python.version") != "python3":
-            err("commands.conf", "[derekaiping] needs chunked = true and python.version = python3")
+            err("commands.conf", "[splunkiqai] needs chunked = true and python.version = python3")
         script = ROOT / "bin" / cmd.get("filename", "")
         if not script.is_file():
-            err("commands.conf", f"[derekaiping] filename {cmd.get('filename')!r} not found in bin/")
+            err("commands.conf", f"[splunkiqai] filename {cmd.get('filename')!r} not found in bin/")
         else:
             src = script.read_text()
             if re.search(r"(sk-ant-|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN)", src):
@@ -418,14 +418,41 @@ def check_savedsearches() -> dict:
             warn("savedsearches.conf", f"[{stanza}] ships enabled; README says alerts ship disabled")
         if keys.get("action.email") not in (None, "0"):
             warn("savedsearches.conf", f"[{stanza}] ships with an email action")
-        # Alerts-page alerts must ship off. Self-heal only acts on
-        # searches shipped with enableSched = 1, so it never turns them on.
-        if stanza.startswith("Exec Health Alert - ") and (
+        # Every alert ships off. Self-heal only acts on searches shipped with
+        # enableSched = 1, so it never turns them on.
+        if not cache and not setup and (
                 keys.get("enableSched") != "0" or keys.get("action.email") != "0"):
-            err("savedsearches.conf", f"[{stanza}] Alerts-page alerts must ship with enableSched = 0 and action.email = 0")
+            err("savedsearches.conf", f"[{stanza}] alerts must ship with enableSched = 0 and action.email = 0")
         if "search" not in keys:
             err("savedsearches.conf", f"[{stanza}] has no search")
     return conf
+
+
+def check_alert_catalog(conf: dict) -> None:
+    """Every alert is on the Alerts page, and the page lists only real alerts.
+
+    An alert missing from alerts_catalog.js is invisible to the people who would
+    enable it, and a card with no saved search can never be turned on.
+    """
+    path = ROOT / "appserver" / "static" / "alerts_catalog.js"
+    text = path.read_text(encoding="utf-8")
+    body = text[text.index("window.SplunkIQAlerts =") + len("window.SplunkIQAlerts ="):].strip().rstrip(";")
+    cards = json.loads(body)
+    alerts = {st for st in conf if not st.startswith(("Exec Health Cache - ", "Exec Health Setup - "))}
+    listed = {c["name"] for c in cards}
+    for name in sorted(alerts - listed):
+        err("alerts_catalog.js", f"[{name}] is an alert but has no card on the Alerts page")
+    for name in sorted(listed - alerts):
+        err("alerts_catalog.js", f"card {name!r} has no saved search")
+    if len(listed) != len(cards):
+        err("alerts_catalog.js", "two cards share one saved-search name")
+    digest = conf.get("Exec Health - Data quality agent report", {}).get("search", "")
+    if 'status="open"' not in digest:
+        err("savedsearches.conf", "the agent digest must keep only open findings")
+    for card in cards:
+        for issue in card.get("agent", []):
+            if issue != "*" and f'"{issue}"' not in digest:
+                err("alerts_catalog.js", f"card {card['id']!r} names agent issue {issue!r}, which the agent does not raise")
 
 
 def check_meta() -> None:
@@ -854,9 +881,9 @@ def check_html_backend() -> None:
         err("bin/healthdash.py", "SECRET_PARAMS must list tok_cfg_key so it is never placed into a search")
     if "storage/passwords" not in handler:
         err("bin/healthdash.py", "must save the AI provider key to storage/passwords")
-    ping = (ROOT / "bin" / "derekaiping.py").read_text(encoding="utf-8")
+    ping = (ROOT / "bin" / "splunkiqai.py").read_text(encoding="utf-8")
     if "storage/passwords" not in ping or 'row.get("api_key")' in ping:
-        err("bin/derekaiping.py", "must read the AI provider key from storage/passwords, not from search results")
+        err("bin/splunkiqai.py", "must read the AI provider key from storage/passwords, not from search results")
     for path in [DEFAULT / "savedsearches.conf", *VIEWS.glob("*.xml")]:
         if path.is_file() and "$tok_cfg_key$" in path.read_text(encoding="utf-8"):
             err(path.name, "places the AI provider key (tok_cfg_key) into search text")
@@ -883,6 +910,7 @@ def main() -> int:
     macros = check_macros()
     transforms = check_transforms()
     saved = check_savedsearches()
+    check_alert_catalog(saved)
     check_commands_conf()
     check_collections()
     check_config_samples()

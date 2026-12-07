@@ -3,30 +3,32 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.106">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.109">
 </head>
 <body>
 <div class="page">
   <div class="hero">
     <h1>How to use Splunk IQ</h1>
     <p class="tagline">A search-head app for Splunk Cloud and Splunk Enterprise. It watches ingestion, hosts, HEC tokens, SC4S and Edge, and suggests fixes. A person approves or dismisses every suggestion. The app never changes Splunk configuration.</p>
-    <div class="hero-meta"><a id="home" href="#">Executive overview</a></div>
+    <div class="hero-meta"><a id="home" href="#">Executive Overview</a></div>
   </div>
   <div class="section">
     <h2 class="section-title" data-help="Each card opens that dashboard. The question mark on a panel explains what that panel is showing.">Pages</h2>
     <div class="cards">
-      <a class="card" id="p1" href="#"><h3>Executive overview</h3><p>The worst area sets the color. Open a card for hosts, data flow, HEC, or SC4S.</p><div class="arrow">Open →</div></a>
+      <a class="card" id="p1" href="#"><h3>Executive Overview</h3><p>The worst area sets the color. Open a card for hosts, data flow, HEC, or SC4S.</p><div class="arrow">Open →</div></a>
       <a class="card" id="p2" href="#"><h3>Host Heartbeat</h3><p>Last data vs heartbeat, latency, 24-hour baseline, instance health.</p><div class="arrow">Open →</div></a>
       <a class="card" id="p3" href="#"><h3>HEC Tokens</h3><p>Per-token volume and silence detection.</p><div class="arrow">Open →</div></a>
       <a class="card" id="p4" href="#"><h3>SC4S &amp; Edge</h3><p>Syslog sources and Edge Processor in versus out.</p><div class="arrow">Open →</div></a>
       <a class="card" id="p5" href="#"><h3>Data Topology</h3><p>Source to ingest path to index. Click a source for its history.</p><div class="arrow">Open →</div></a>
-      <a class="card" id="p6" href="#"><h3>Knowledge objects</h3><p>Dashboards, apps, macros, and lookup files: last used, unused or disabled. Ask AI for cleanup suggestions and an estimated savings range.</p><div class="arrow">Open →</div></a>
-      <a class="card" id="p7" href="#"><h3>Data Quality Agent</h3><p>Click a row for an AI suggested fix, then Approve or Dismiss.</p><div class="arrow">Open →</div></a>
+      <a class="card" id="p6" href="#"><h3>Knowledge Objects</h3><p>Dashboards, apps, macros, and lookup files: last used, unused or disabled. Ask AI for cleanup suggestions and an estimated savings range.</p><div class="arrow">Open →</div></a>
+      <a class="card" id="p7" href="#"><h3>Data Quality Agent</h3><p>Fix problems: click a row for an AI suggested fix, then Approve or Dismiss.</p><div class="arrow">Open →</div></a>
+      <a class="card" id="p9" href="#"><h3>Alerts</h3><p>Be told: every alert ships off until you turn it on. Each says what it checks and when it fires.</p><div class="arrow">Open →</div></a>
       <a class="card" id="p8" href="#"><h3>Reports</h3><p>A timestamped compilation of overall health, or one report for a single dashboard, including Knowledge objects.</p><div class="arrow">Open →</div></a>
     </div>
   </div>
   <div class="section">
     <h2 class="section-title" data-help="How to select a problem, read the suggestion, and approve or dismiss it. A decision is stored. Splunk configuration is not changed.">Working a suggestion</h2>
+    <p class="note">Alerts tell you something broke. The agent helps you fix it. Both run the same checks, so a problem shows in both. Turn on the digest alert for one email, or the separate alerts to route by team, not both.</p>
     <div class="panel">
       <p>1. Filter the work queue if you want, or leave it on <code>all</code>.</p>
       <p>2. Click a row. The saved AI provider is asked automatically and the suggested fix fills in below the playbook fix. Click the <strong>Fix</strong> cell to ask again.</p>
@@ -49,9 +51,9 @@
     </div>
   </div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.106"></script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.109"></script>
 <script>
-['p1', 'executive_overview', 'p2', 'host_heartbeat', 'p3', 'hec_performance', 'p4', 'sc4s_edge', 'p5', 'data_topology', 'p6', 'knowledge_objects', 'p7', 'data_quality_agent', 'p8', 'health_reports']
+['p1', 'executive_overview', 'p2', 'host_heartbeat', 'p3', 'hec_performance', 'p4', 'sc4s_edge', 'p5', 'data_topology', 'p6', 'knowledge_objects', 'p7', 'data_quality_agent', 'p9', 'health_alerts', 'p8', 'health_reports']
   .reduce(function (pairs, value, index, all) { if (index % 2 === 0) Health.link(value, all[index + 1]); return pairs; }, 0);
 Health.link('home', 'executive_overview');
 </script>

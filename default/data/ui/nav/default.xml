@@ -1,13 +1,17 @@
 <nav search_view="search" color="#171D21">
   <view name="executive_overview" default="true" />
-  <view name="host_heartbeat" />
-  <view name="hec_performance" />
-  <view name="sc4s_edge" />
-  <view name="data_topology" />
-  <view name="knowledge_objects" />
-  <view name="data_quality_agent" />
+  <collection label="Explore">
+    <view name="host_heartbeat" />
+    <view name="hec_performance" />
+    <view name="sc4s_edge" />
+    <view name="data_topology" />
+    <view name="knowledge_objects" />
+  </collection>
+  <collection label="Fix and Be Told">
+    <view name="data_quality_agent" />
+    <view name="health_alerts" />
+  </collection>
   <view name="health_reports" />
-  <view name="health_alerts" />
   <collection label="Configure">
     <view name="ai_provider_setup" />
   </collection>
