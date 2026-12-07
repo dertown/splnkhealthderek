@@ -1,6 +1,6 @@
 # Splunk IQ
 
-HTML dashboard app for an executive traffic-light view of Splunk ingestion, host heartbeat, HEC tokens, SC4S syslog, and Edge / Ingest Processors. Built for **Splunk Cloud Platform** (Victoria and Classic) and Splunk Enterprise.
+HTML dashboard app for an executive traffic-light view of Splunk ingestion, host heartbeat, HEC tokens, SC4S syslog, and Edge / Ingest Processors. Built for **Splunk Cloud Platform** (Victoria Experience) and Splunk Enterprise.
 
 Baselines are **statistical**, not static GB thresholds. Daily license volume is compared to a 7-day moving average. Per-host volume uses `streamstats` mean and standard deviation. The scheduled ingestion alert uses Splunk’s built-in `predict` command so weekend and after-hours cycles are expected rather than treated as incidents.
 
