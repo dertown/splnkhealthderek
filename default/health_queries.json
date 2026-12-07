@@ -13,7 +13,7 @@
    "max_age": 900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "license_daily": {
@@ -30,7 +30,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "live": {
@@ -74,7 +74,7 @@
    "max_age": 1800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "top_indexes": {
@@ -91,7 +91,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "state_counts": {
@@ -143,7 +143,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "host_season": {
@@ -162,7 +162,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "index_season": {
@@ -179,7 +179,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "latency": {
@@ -209,7 +209,7 @@
    "max_age": 1200,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "features": {
@@ -352,7 +352,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "quarantine_daily": {
@@ -486,7 +486,7 @@
    "max_age": 3600,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "topo_focus_trend": {
@@ -549,7 +549,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112",
+   "app_version": "1.7.113",
    "cover_param": "tok_ko_window"
   }
  },
@@ -569,7 +569,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112",
+   "app_version": "1.7.113",
    "cover_param": "tok_ko_window"
   }
  },
@@ -589,7 +589,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112",
+   "app_version": "1.7.113",
    "cover_param": "tok_ko_window"
   }
  },
@@ -609,7 +609,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112",
+   "app_version": "1.7.113",
    "cover_param": "tok_ko_window"
   }
  },
@@ -674,7 +674,7 @@
    "max_age": 1800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "agent_sample": {
@@ -838,7 +838,7 @@
    "max_age": 16200,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "ko_cleanup": {
@@ -906,7 +906,7 @@
    "max_age": 1800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.112"
+   "app_version": "1.7.113"
   }
  },
  "alert_ingestion_predict": {

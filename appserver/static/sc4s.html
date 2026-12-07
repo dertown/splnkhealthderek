@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <script>window.i18n_register=window.i18n_register||function(){};</script>
-  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.112">
+  <link rel="stylesheet" href="../../static/app/splunk_exec_health/health.css?v=1.7.113">
 </head>
 <body>
 <div class="page">
@@ -23,6 +23,7 @@
       <div class="seg-toggle" role="group" aria-label="Which sources to list">
         <button class="btn secondary on" id="showCheck" type="button">Needs a look</button>
         <button class="btn secondary" id="showAllPaths" type="button">All sources</button>
+        <button class="btn secondary" id="showIgnored" type="button">Ignored</button>
       </div>
       <span class="note" id="pathNote"></span>
     </div>
@@ -53,8 +54,8 @@
   <h2 class="page-group" id="blockedGroup">Is anything blocked?</h2>
   <div class="section"><h2 class="section-title" data-help="Ingestion queues that are blocked. A blocked queue stops data from moving.">Blocked ingestion queues</h2><div id="blocked"></div></div>
 </div>
-<script src="../../static/app/splunk_exec_health/health.js?v=1.7.112"></script>
-<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.112"></script>
-<script src="../../static/app/splunk_exec_health/sc4s.js?v=1.7.112"></script>
+<script src="../../static/app/splunk_exec_health/health.js?v=1.7.113"></script>
+<script src="../../static/app/splunk_exec_health/charts.js?v=1.7.113"></script>
+<script src="../../static/app/splunk_exec_health/sc4s.js?v=1.7.113"></script>
 </body>
 </html>
