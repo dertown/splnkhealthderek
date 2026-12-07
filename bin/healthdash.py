@@ -16,9 +16,10 @@ metadata/default.meta. bin/derekaiping.py reads the key back from there.
 
 The one change to Splunk configuration is the self-heal on Host Heartbeat. Its
 plan (GET) changes nothing. Its apply (POST, after a click that confirms it)
-re-enables the app's own Exec Health saved searches and re-runs the newest
-scheduled slot that never ran. It only touches names shipped in
-default/savedsearches.conf, and it recomputes the plan itself on apply.
+re-enables the cache and setup searches this app ships scheduled
+(enableSched = 1 in default/savedsearches.conf) and runs once now any of them
+that missed a scheduled run. Alerts ship off on purpose and are left to admins:
+heal never turns them on or runs them. It recomputes the plan itself on apply.
 
 Knowledge objects can be disabled from that page after a confirmed click.
 That POST only disables a dashboard, app, or macro that already exists, and
@@ -102,7 +103,6 @@ CRED_PATH = f"/servicesNS/nobody/{APP}/storage/passwords"
 # Self-heal settings. A scheduled slot counts as run if the scheduler logged a run
 # that started inside [slot - 2 min, slot + 5 min). A slot newer than the grace
 # period may still be running, so it is not yet missed.
-HEAL_PREFIX = "Exec Health - "
 HEAL_WINDOWS = {"1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
 HEAL_PARAMS = ("tok_heal_window", "tok_heal_confirm")
 HEAL_GRACE_SEC = 900
@@ -237,14 +237,24 @@ def _is_covered(slot: int, run_times: list) -> bool:
 
 
 def _shipped_names() -> list:
-    """Exec Health searches shipped in this app. Only these names are ever touched."""
+    """Searches this app ships scheduled: the caches and the setup search.
+
+    Only these names are ever touched. Alerts ship with enableSched = 0 so the
+    app cannot email or page until an admin turns them on; heal leaves them alone,
+    as it does the cache backfill that is run by hand.
+    """
     path = os.path.join(os.path.dirname(__file__), "..", "default", "savedsearches.conf")
     names = []
+    current = None
     with open(path, encoding="utf-8") as fh:
         for line in fh:
-            match = re.fullmatch(r"\[(Exec Health - [^\]\r\n]{1,200})\]\s*", line)
+            match = re.fullmatch(r"\[(Exec Health [^\]\r\n]{1,200})\]\s*", line)
             if match:
-                names.append(match.group(1))
+                current = match.group(1)
+            elif line.startswith("["):
+                current = None
+            elif current and re.fullmatch(r"enableSched\s*=\s*1\s*", line):
+                names.append(current)
     return names
 
 
@@ -558,7 +568,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
     # -- self-heal -----------------------------------------------------------
 
     def _saved_searches(self, session_key: str) -> dict:
-        """The app's shipped Exec Health searches that exist, keyed by name."""
+        """The searches heal may touch (see _shipped_names) that exist, keyed by name."""
         try:
             response, content = rest.simpleRequest(
                 f"/servicesNS/-/{APP}/saved/searches",
@@ -592,7 +602,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         return found
 
     def _scheduler_runs(self, session_key: str, user: str, window_key: str) -> dict:
-        """Start times of scheduler runs per Exec Health search, inside the window."""
+        """Start times of scheduler runs per cache or setup search, inside the window."""
         spec = self.catalog["heal_runs"]
         rows = self._oneshot(session_key, user, "heal_runs", spec, {"tok_heal_window": window_key})
         runs: dict = {}
@@ -604,7 +614,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         return runs
 
     def _heal_items(self, session_key: str, user: str, window_key: str) -> list:
-        """Plan: what each shipped Exec Health search needs. Changes nothing."""
+        """Plan: what each search heal may touch needs. Changes nothing."""
         window_sec = HEAL_WINDOWS[window_key]
         now = int(time.time())
         found = self._saved_searches(session_key)
@@ -650,11 +660,11 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         if item["state"] == "MISSING":
             return "None"
         if cls._needs_enable(item) and item["rerun"] is not None:
-            return "Enable and re-run latest missed"
+            return "Enable and run now"
         if cls._needs_enable(item):
             return "Enable"
         if item["rerun"] is not None:
-            return "Re-run latest missed"
+            return "Run now"
         return "None"
 
     def _heal_plan_row(self, item: dict) -> dict:
@@ -687,7 +697,11 @@ class HealthDashHandler(PersistentServerConnectionApplication):
                 f"/saved/searches/{quote(item['search'], safe='')}")
 
     def _heal_apply_rows(self, session_key: str, user: str, window_key: str) -> list:
-        """Apply: plan again on the server, then enable and re-run per search."""
+        """Apply: plan again on the server, then enable and run now per search.
+
+        A missed cache run means a stale cache, so the search runs now rather than
+        replaying the old slot. These searches have no alert actions to trigger.
+        """
         results = []
         for item in self._heal_items(session_key, user, window_key):
             needs_enable = self._needs_enable(item)
@@ -709,8 +723,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
                     result["enabled"] = "yes"
                 if item["rerun"] is not None:
                     content = self._post(session_key, self._heal_saved_path(item) + "/dispatch", {
-                        "dispatch.now": str(int(item["rerun"])),
-                        "trigger_actions": "1",
+                        "trigger_actions": "0",
                         "force_dispatch": "1",
                         "output_mode": "json",
                     })

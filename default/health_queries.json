@@ -469,7 +469,7 @@
   "write": false
  },
  "heal_runs": {
-  "spl": "search index=_internal sourcetype=scheduler savedsearch_name=\"Exec Health - *\" earliest=-$tok_heal_window$\n| eval run_epoch=_time\n| fields savedsearch_name run_epoch\n| sort 0 savedsearch_name run_epoch",
+  "spl": "search index=_internal sourcetype=scheduler (savedsearch_name=\"Exec Health Cache - *\" OR savedsearch_name=\"Exec Health Setup - *\") earliest=-$tok_heal_window$\n| eval run_epoch=_time\n| fields savedsearch_name run_epoch\n| sort 0 savedsearch_name run_epoch",
   "earliest": "-24h",
   "latest": "now",
   "params": [

@@ -114,7 +114,7 @@ Every page runs its searches as the signed-in user through the REST endpoint `/d
 | See or change the AI provider settings (`dq_agent_ai_config`) | `admin`, `sc_admin` only | — |
 | Run `derekaiping` (AI connection test, ASK, ticket, cleanup advice) | `admin`, `sc_admin` only | `list_storage_passwords` |
 | Save or read the AI provider key (`storage/passwords`, realm `splunk_exec_health_ai`) | `admin`, `sc_admin` only | `list_storage_passwords` |
-| Self-heal on Host Heartbeat (enable and re-run this app's saved searches) | write on saved searches: `admin`, `sc_admin` | `schedule_search` |
+| Self-heal on Host Heartbeat (enable and run this app's cache and setup searches) | write on saved searches: `admin`, `sc_admin` | `schedule_search` |
 | Disable a dashboard, macro or app from Knowledge objects | write on that object in its own app | to disable an app, a role that can manage apps (`admin` or `sc_admin`) |
 
 To let another role use a feature, add the role to the matching stanza in `metadata/local.meta`, not `default.meta`, so an upgrade keeps it.
@@ -136,19 +136,18 @@ index=_internal sourcetype=splunkd "healthdash"
 Health alerts ship with `enableSched = 0` and **no email action**. That is intentional: this app must not send mail until you decide it should. The **Exec Health Cache - …** searches are the exception: they ship scheduled because they only refresh this app's KV Store caches and never alert (see [Result caches](#result-caches-large-estates)). So does **Exec Health Setup - Add starter feed catalog rows**, which fills the feed list once after install and then writes nothing (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)).
 
 1. **Settings > Searches, reports, and alerts** (filter to this app).
-2. Enable the core alerts after you have confirmed the searches return expected rows on your stack. Or use **Self-heal** on Host Heartbeat (below), which turns them on for you after a confirmed click.
+2. Enable the core alerts after you have confirmed the searches return expected rows on your stack. Self-heal does not turn alerts on; that stays your decision.
 3. Add an email (or Slack) action **in Splunk Web**. On Cloud, use Splunk’s email settings / allowed notification add-ons.
 
 ### Self-heal (Host Heartbeat)
 
-**Check** lists the five shipped Exec Health searches. For each one it shows whether the search is disabled or unscheduled, and how many scheduled runs in the look-back (1, 6 or 24 hours) did not happen. **Heal now** appears only when Check finds something to do. After you confirm it, the heal:
+Self-heal looks after the searches this app ships turned on: the **Exec Health Cache - …** searches the pages read from, and **Exec Health Setup - Add starter feed catalog rows**. If one of them is disabled or skips its runs, its panels fall back to slower live searches. **Check** lists them. For each one it shows whether the search is disabled or unscheduled, and how many scheduled runs in the look-back (1, 6 or 24 hours) did not happen. **Heal now** appears only when Check finds something to do. After you confirm it, the heal:
 
-- turns on each disabled or unscheduled Exec Health search (`enableSched`), and
-- re-runs the newest missed scheduled slot of that search once, with `dispatch.now` set to that slot and alert actions enabled, so Splunk records the triggered alert.
+- turns on each disabled or unscheduled cache or setup search (`enableSched`), and
+- runs each search that missed a run once, now, so its cache is fresh again. These searches have no alert actions.
 
-It never changes the search text, the schedule, or any alert action (email stays as you set it, and off on install). It never touches other saved searches, never deletes anything, and never runs more than one re-run per search. Older missed slots are not replayed. Each apply writes a `heal apply` line to Splunk's internal log. The signed-in user needs write access to saved searches in this app, which `metadata/default.meta` grants to the admin and sc_admin roles.
+The **Exec Health - …** alerts are never touched. They ship off so this app cannot email or page until you decide, and heal does not turn them on or run them. Neither does it touch the hand-run 90-day backfill. It never changes the search text or the schedule, never touches other saved searches, never deletes anything, and runs each search at most once per apply. Each apply writes a `heal apply` line to Splunk's internal log. The signed-in user needs write access to saved searches in this app, which `metadata/default.meta` grants to the admin and sc_admin roles.
 
-The first time you press Heal now on a new install, the five searches that ship off will be turned on. Check the list before you confirm.
 
 Do not put SMTP passwords, Slack webhook URLs, API tokens, or HEC token **secrets** in `default/` or `local/` of this app. Notification credentials belong in Splunk’s alert-action / email configuration, not in source control.
 

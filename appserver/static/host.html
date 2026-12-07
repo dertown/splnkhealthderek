@@ -17,7 +17,7 @@
     <button class="btn" id="apply">Apply</button>
   </div>
   <div class="stats-row" id="stats"></div>
-  <div class="section"><h2 class="section-title" data-help="Checks the five Exec Health searches this app ships. A disabled or unscheduled search does not run, so its checks are missed while it is off. Check lists which searches are off and which scheduled runs did not happen in the look-back. Heal now turns the disabled searches on and re-runs the newest missed run of each one, so Splunk records it. Email and other alert actions keep their current settings. No other search is changed, and nothing is deleted. Each click is limited to five searches.">Self-heal: disabled and missed Exec Health checks</h2>
+  <div class="section"><h2 class="section-title" data-help="Checks the cache searches that keep this app's pages fast, and the setup search that fills the feed list. They ship turned on. If one is disabled or skips its runs, its panels fall back to slower live searches. Check lists which are off and which scheduled runs did not happen in the look-back. Heal now turns them back on and runs each one that missed a run once, now. Alerts are not touched: they ship off, and an admin decides whether to turn them on. No other search is changed, and nothing is deleted.">Self-heal: disabled and missed cache searches</h2>
     <p class="note" id="healNote">Check shows what would change. Nothing changes until you press Heal now and confirm.</p>
     <div class="controls">
       <label class="fld">Look back<select id="healWindow"><option value="1h">1 hour</option><option value="6h" selected>6 hours</option><option value="24h">24 hours</option></select></label>
@@ -91,7 +91,7 @@
   ];
   var RESULT_COLUMNS = [
     { key: 'search', label: 'Search' }, { key: 'enabled', label: 'Turned on' },
-    { key: 'rerun_at', label: 'Re-run for' }, { key: 'status', label: 'Status' },
+    { key: 'rerun_at', label: 'Missed run' }, { key: 'status', label: 'Status' },
     { key: 'error', label: 'Error' }
   ];
   var healBtn = document.getElementById('healRun');
@@ -101,14 +101,14 @@
 
   function checkHeal() {
     healBtn.disabled = true;
-    healNote.textContent = 'Checking the Exec Health searches for this look-back.';
+    healNote.textContent = 'Checking the cache searches for this look-back.';
     return Health.heal({ tok_heal_window: healWindow() }).then(function (rows) {
       Health.table(document.getElementById('healOut'), rows, PLAN_COLUMNS);
       var pending = rows.filter(function (row) { return row.action !== 'None'; }).length;
       healBtn.disabled = pending === 0;
       healNote.textContent = pending
-        ? pending + ' search(es) need attention. Heal now turns them on and re-runs the newest missed run of each one.'
-        : 'All five Exec Health searches are on, and no scheduled run was missed in this look-back.';
+        ? pending + ' search(es) need attention. Heal now turns them on and runs each one that missed a run, now.'
+        : 'All cache searches are on, and no scheduled run was missed in this look-back.';
     }, function (error) {
       Health.fail(document.getElementById('healOut'), error);
       healNote.textContent = 'The check could not run.';
@@ -122,10 +122,10 @@
   });
   healBtn.addEventListener('click', function () {
     var win = healWindow();
-    var ok = window.confirm('Turn on the disabled Exec Health searches and re-run the newest missed run of each one (look-back ' + win + ')? Email and other alert actions keep their current settings. No other search is changed.');
+    var ok = window.confirm('Turn on the disabled cache searches and run each one that missed a run, now (look-back ' + win + ')? Alerts and every other search are left as they are.');
     if (!ok) return;
     healBtn.disabled = true;
-    healNote.textContent = 'Healing. Each search is turned on, then its missed run is started.';
+    healNote.textContent = 'Healing. Each search is turned on, then run once.';
     Health.healRun({ tok_heal_window: win, tok_heal_confirm: 'yes' }).then(function (rows) {
       Health.table(document.getElementById('healDone'), rows, RESULT_COLUMNS);
       healNote.textContent = 'Done. What each search did is listed above. Checking again.';

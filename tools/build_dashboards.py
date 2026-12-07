@@ -2060,11 +2060,11 @@ Q_KO_LOOKUPS = (r"""
 """).strip()
 
 
-# Scheduler log rows for the app's own Exec Health searches. The heal panel uses
+# Scheduler log rows for the app's cache and setup searches. The heal panel uses
 # these to find scheduled slots that never ran. One row per run, not a list(),
 # because list() is capped at 100 values and a */5 search has 288 runs a day.
 Q_HEAL_RUNS = r"""
-search index=_internal sourcetype=scheduler savedsearch_name="Exec Health - *" earliest=-$tok_heal_window$
+search index=_internal sourcetype=scheduler (savedsearch_name="Exec Health Cache - *" OR savedsearch_name="Exec Health Setup - *") earliest=-$tok_heal_window$
 | eval run_epoch=_time
 | fields savedsearch_name run_epoch
 | sort 0 savedsearch_name run_epoch
