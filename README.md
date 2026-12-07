@@ -73,8 +73,8 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.103.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.103.spl)** — 1.7.103
-- **[splunk_exec_health-1.7.102.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.102.spl)** — previous
+- **[splunk_exec_health-1.7.104.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.104.spl)** — 1.7.104
+- **[splunk_exec_health-1.7.103.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.103.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -86,7 +86,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.103.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.104.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -361,5 +361,5 @@ bash tools/package.sh
 `tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` and `bin/healthdash.py` as the only Python, and no `local/` or `tools/`. AppInspect 4.x under Python 3.10 should report 0 failures under both the `cloud` and `private_app` tags. The warnings it still shows are expected: `collections.conf` is present (informational), the two Python files are Python 3 only, the `[outputlookup]` stanza in `commands.conf` overrides a built-in that has no script of its own, and two checks (binary compatibility and symlinks) only run on Linux or through the AppInspect API. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.103.spl --mode precert --included-tags cloud --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.104.spl --mode precert --included-tags cloud --included-tags private_app
 ```

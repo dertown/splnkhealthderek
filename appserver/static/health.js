@@ -23,16 +23,23 @@ var Health = (function () {
     return window.location.origin + root() + '/splunkd/__raw/servicesNS/nobody/splunk_exec_health/data/healthdash/' + kind;
   }
 
+  // Splunk Web names its CSRF cookie after its own port. Use this port's
+  // cookie when it exists. Behind a proxy the browser port differs from
+  // Splunk Web's, so fall back to the only such cookie, but never guess
+  // between several (another Splunk instance on this host sets its own).
   function csrf() {
+    var prefix = 'splunkweb_csrf_token_';
     var port = window.location.port || '8000';
-    var cookies = (document.cookie || '').split(';');
-    for (var i = 0; i < cookies.length; i++) {
-      var parts = cookies[i].trim().split('=');
-      if (parts[0].indexOf('splunkweb_csrf_token_') === 0 && (parts[0] === 'splunkweb_csrf_token_' + port || parts[0].indexOf('splunkweb_csrf_token_') === 0)) {
-        return decodeURIComponent((parts.slice(1).join('=') || '').replace(/^"|"$/g, ''));
-      }
-    }
-    return '';
+    var found = {};
+    var names = [];
+    (document.cookie || '').split(';').forEach(function (cookie) {
+      var parts = cookie.trim().split('=');
+      if (parts[0].indexOf(prefix) !== 0) return;
+      found[parts[0]] = decodeURIComponent((parts.slice(1).join('=') || '').replace(/^"|"$/g, ''));
+      names.push(parts[0]);
+    });
+    if (Object.prototype.hasOwnProperty.call(found, prefix + port)) return found[prefix + port];
+    return names.length === 1 ? found[names[0]] : '';
   }
 
   function headers() {
