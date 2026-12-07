@@ -304,6 +304,7 @@ Each cache record carries the app version that wrote it. After an upgrade, panel
 
 | Cache search | Panels | Runs | Used while younger than |
 | --- | --- | --- | --- |
+| License usage by day | Executive daily ingestion chart and top indexes; also read by the status-by-area and agent caches | hourly at :08 | 65 min |
 | Executive status by area | Executive status by area, overall health | every 5 min | 15 min |
 | Data quality agent findings | Agent work queue, executive agent tile | every 15 min | 30 min |
 | Host 24-hour volume baseline | Host Heartbeat 2-sigma table | every 15 min | 20 min |
@@ -313,6 +314,7 @@ Each cache record carries the app version that wrote it. After an upgrade, panel
 | Data topology map | Data Topology full map | every 30 min | 60 min |
 | Knowledge object usage | Knowledge objects last-used / views | hourly | 2 h 10 min |
 
+- **License usage is read once an hour.** The license cache keeps one row per complete day and index for 15 days. Before, the status-by-area cache rescanned 15 days of `license_usage.log` every 5 minutes, and the Executive page scanned it twice on each load. The status-by-area and agent caches have no live fallback for this one check: until the license cache first runs after install, they skip the daily-ingestion row and finding.
 - **Decisions stay live.** The findings cache holds only the raw issues. APPROVE / DISMISS status, playbooks, and the AI brief are applied when the page reads it, so a decision shows at once.
 - **Heartbeat stays current.** The heartbeat cache holds the 7-day gap statistics; every read adds a 2-hour `tstats` for the newest heartbeat, so a host that went quiet after the cache ran is still flagged.
 - **Knowledge-object usage is incremental.** Each hourly run rescans only yesterday and today of `_internal` web access and scheduler logs and keeps one row per object per day for 92 days. The page uses the cache only once it covers the 7/30/90-day window you picked; until then it runs the live search. Run **Exec Health Cache - Knowledge object usage backfill (90 days)** once by hand after install to load the history right away.

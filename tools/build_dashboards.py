@@ -26,20 +26,44 @@ search `exec_health_health_report`
 | stats min(score) as score, count(eval(score<2)) as unhealthy_hosts by feature
 """.strip()
 
+# License usage changes once a day, but four searches read it: the Executive
+# license chart and top indexes (live per page load), the areas cache (every 5
+# minutes) and the agent findings. The hourly "License usage by day" cache keeps
+# one row per complete day and index for 15 days; all four read that instead of
+# rescanning license_usage.log. The pages fall back to the live search when the
+# cache is stale; the areas and agent caches simply skip the license check until
+# the first license cache run.
+def license_by_day(window: str = "") -> str:
+    return (
+        "search `exec_health_license_usage`" + (f" {window}" if window else "") + "\n"
+        + r"""| bin _time span=1d
+| eval idx=coalesce(idx, "(none)")
+| stats sum(b) as bytes by _time idx
+| rename idx as index
+| table _time, index, bytes"""
+    )
+
+
+# KV Store hands numbers back as strings; tonumber() lets Splunk format _time and
+# compare it the same way as the live search does.
+LICENSE_CACHED_ROWS = r"""| inputlookup exec_health_cache_license
+| eval _time=tonumber(u_time), bytes=tonumber(bytes)
+| table _time, index, bytes"""
+
 # Complete days only (the data source ends at @d): a partial "today" would always
 # look like a large drop against the 7-day average.
-Q_LICENSE_DAILY = r"""
-search `exec_health_license_usage`
-| bin _time span=1d
-| stats sum(b) as bytes by _time
+LICENSE_DAILY_TAIL = r"""
+| stats sum(bytes) as bytes by _time
 | eval daily_GB=bytes/1024/1024/1024
 | streamstats window=7 current=f avg(daily_GB) as ma_7d
 | eval ma_7d=round(ma_7d, 3), daily_GB=round(daily_GB, 3)
 | eval variance_pct=if(ma_7d>0, round(((daily_GB-ma_7d)/ma_7d)*100, 1), 0)
 | eval health_score=case(isnull(ma_7d), 2, daily_GB < ma_7d*(1-`exec_health_drop_red_pct`/100), 0, daily_GB < ma_7d*(1-`exec_health_drop_yellow_pct`/100), 1, 1=1, 2)
 | eval health_label=case(health_score=0, "RED", health_score=1, "YELLOW", 1=1, "GREEN")
-| sort _time
-""".strip()
+| sort _time"""
+
+Q_LICENSE_DAILY = license_by_day() + LICENSE_DAILY_TAIL
+Q_LICENSE_DAILY_CACHED = LICENSE_CACHED_ROWS + LICENSE_DAILY_TAIL
 
 Q_INDEXER_CLUSTER = (
     Q_HEALTH_BY_FEATURE
@@ -108,15 +132,16 @@ def live_by_index(earliest: str, window_sec: int) -> str:
 Q_LIVE_BY_INDEX = live_by_index("-15m", 900)
 Q_INDEXED_BY_INDEX = live_by_index("-4h", 14400)
 
-Q_TOP_INDEXES = r"""
-search `exec_health_license_usage`
-| eval GB=round(b/1024/1024/1024, 3)
-| stats sum(GB) as GB by idx
-| rename idx as index
+TOP_INDEXES_TAIL = r"""
+| where _time>=relative_time(now(), "-7d@d")
+| stats sum(bytes) as bytes by index
+| eval GB=round(bytes/1024/1024/1024, 3)
 | sort 0 -GB
 | head 10
-| table index, GB
-""".strip()
+| table index, GB"""
+
+Q_TOP_INDEXES = license_by_day() + TOP_INDEXES_TAIL
+Q_TOP_INDEXES_CACHED = LICENSE_CACHED_ROWS + TOP_INDEXES_TAIL
 
 Q_INTROSPECTION = r"""
 search index=_introspection sourcetype=splunk_resource_usage component=Hostwide
@@ -742,9 +767,10 @@ def dq_agent_findings_core() -> str:
     | table issue, severity, entity, evidence, suggested_fix, fix_type, proposed_config, action
 ]
 | append [
-    search `exec_health_license_usage` earliest=-8d@d latest=@d
-    | bin _time span=1d
-    | stats sum(b) as bytes by _time
+    | inputlookup exec_health_cache_license
+    | eval _time=tonumber(u_time), bytes=tonumber(bytes)
+    | where _time>=relative_time(now(), "-8d@d")
+    | stats sum(bytes) as bytes by _time
     | eval daily_GB=bytes/1024/1024/1024
     | streamstats window=7 current=f avg(daily_GB) as ma_7d
     | sort 0 -_time
@@ -859,12 +885,7 @@ search index=_internal sourcetype=splunkd source=*metrics.log group=queue blocke
         ),
         _area_row(Q_LIVE, AREA_FLOW, "if(events>0, 2, 0)", 'events." events indexed in 15m"'),
         _area_row(
-            Q_LICENSE_DAILY.replace(
-                "search `exec_health_license_usage`",
-                "search `exec_health_license_usage` earliest=-15d@d latest=@d",
-                1,
-            )
-            + "\n| tail 1",
+            Q_LICENSE_DAILY_CACHED + "\n| tail 1",
             AREA_FLOW,
             "health_score",
             'daily_GB." GB last complete day, ".variance_pct."% vs 7-day average"',
@@ -2258,6 +2279,9 @@ Q_KO_LOOKUPS_CACHED = _ko_cached(Q_KO_LOOKUPS, [(_KO_SCHED, _KO_SCHED_CACHED)])
 # 13,28,43,58; heartbeat 2; host_season 4; index_season 5; empty_hours 14;
 # topo_full 9,39; ko_usage 17; ko_load 21 every 4 hours. Alerts use 7, 12, */5 and */15.
 CACHES = {
+    "license": ("License usage by day",
+                cache_producer("license", license_by_day("earliest=-15d@d latest=@d")),
+                "8 * * * *", "-15d@d", "@d"),
     "areas": ("Executive status by area", cache_producer("areas", exec_area_rollup()),
               "1-59/5 * * * *", "-15m", "now"),
     "dq_findings": ("Data quality agent findings",
@@ -2406,13 +2430,15 @@ def emit_catalog() -> None:
     catalog = {
         "areas": entry(exec_area_rollup(), "-15m", "now", count=20,
                        cache=cache_spec("areas", cache_reader("areas", _table_fields(exec_area_rollup())), 900)),
-        "license_daily": entry(Q_LICENSE_DAILY, "-15d@d", "@d", count=30),
+        "license_daily": entry(Q_LICENSE_DAILY, "-15d@d", "@d", count=30,
+                               cache=cache_spec("license", Q_LICENSE_DAILY_CACHED, 3900)),
         "live": entry(Q_LIVE, "-15m", "now", count=5),
         "live_by_index": entry(Q_LIVE_BY_INDEX, "-15m", "now", count=50, timeout=120),
         "indexed_by_index": entry(Q_INDEXED_BY_INDEX, "-4h", "now", count=50, timeout=120),
         "agent_counts": entry(Q_DQ_AGENT_FINDINGS + "\n" + EXEC_AGENT_COUNTS, "-24h", "now", count=5, timeout=120,
                               cache=cache_spec("dq_findings", Q_DQ_AGENT_FINDINGS_CACHED + "\n" + EXEC_AGENT_COUNTS, 1800)),
-        "top_indexes": entry(Q_TOP_INDEXES, "-7d@d", "@d", count=12),
+        "top_indexes": entry(Q_TOP_INDEXES, "-7d@d", "@d", count=12,
+                             cache=cache_spec("license", Q_TOP_INDEXES_CACHED, 3900)),
         "state_counts": entry(Q_STATE_COUNTS, "-24h", "now", ["host_filter"], count=10),
         "phone_home": entry(Q_PHONE_HOME, "-24h", "now", ["host_filter"], count=300),
         "heartbeat_learned": entry(Q_HEARTBEAT_LEARNED, "-7d@h", "now", ["host_filter"], count=300, timeout=120,
