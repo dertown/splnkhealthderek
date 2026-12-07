@@ -134,6 +134,16 @@ var Health = (function () {
     }).then(handle);
   }
 
+  // Alerts page: turn one shipped alert on or off. The server accepts only this app's alert names
+  // and changes only the schedule flag, never an alert action.
+  function alertSwitch(params) {
+    return fetch(api('alert'), {
+      method: 'POST', credentials: 'same-origin',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, headers()),
+      body: JSON.stringify({ params: params || {} })
+    }).then(handle);
+  }
+
   function esc(value) {
     return String(value === undefined || value === null ? '' : value)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -648,5 +658,5 @@ var Health = (function () {
     }
   }
 
-  return { dot: dot, chip: chip, stack: stack, root: root, query: query, act: act, pill: pill, heal: heal, healRun: healRun, koDisable: koDisable, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koLoadRules: koLoadRules, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
+  return { dot: dot, chip: chip, stack: stack, root: root, query: query, act: act, pill: pill, heal: heal, healRun: healRun, koDisable: koDisable, alertSwitch: alertSwitch, table: table, stats: stats, num: num, fail: fail, link: link, esc: esc, page: page, help: help, sections: sections, reply: reply, appPicker: appPicker, koLoadRules: koLoadRules, koMark: koMark, koMarkRows: koMarkRows, koRequired: koRequired, koRuleRequired: koRuleRequired, koRememberKeep: koRememberKeep, koParseKeep: koParseKeep };
 })();

@@ -19,7 +19,7 @@ Inside the app, **Help → README** is the operator guide and **Help → About**
 | **Knowledge Objects** | A verdict (how many objects look unused), one stacked bar per kind of object (in use, required, disabled, unused; click a colour to list only those), then a simple inventory of dashboards, apps, macros, and lookup files on this search head. App names fill the filter as soon as the page opens; tick the apps you want to view. Ask AI to clean up sends unused counts to the saved AI provider for disable suggestions and an estimated search-head savings range (estimates, not measurements). Disable turns off a dashboard, app, or macro after you confirm. Lookup files cannot be disabled |
 | **Data Topology** | The page is in four questions: where does my data come from and go (the map, always first, then counts and a line naming anything that needs a look), what flows through my selection, am I getting the feeds I expect (a verdict, a bar by state you can click, then the table), and is unexpected data landing in a catch-all. The map opens as a summary: site (a shared domain, or an IPv4 /16) → ingestion path → sourcetype family → index. The busiest eight of each are named, and the rest is one Other node whose count still includes that tail. Hover a node to light its path through the map. Click a site, path, family, or index to open the hosts and sourcetypes inside it. Windows stays one family on the summary. Opening it lists the sourcetypes in the index; WinEventLog and XmlWinEventLog are split by the event-log channel in the source. Click Overview to return. Feeds you expect are the `feed_catalog` lookup, kept in KV Store (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)): gone quiet, wrong sourcetype, and sources new this week. A catch-all index is any row whose state is catchall. The starting names are quarantine, lastchance, and main. Delete the ones this stack does not use. Click a host for its first/latest event and its own 24h trend (liveness stays on Host Heartbeat) |
 | **Data Quality Agent** | **Fix.** One work queue of what is wrong right now, built from the health tiles and learned ingest bounds (instance features, silent hosts, each host's heartbeat gap, same-hour ingest, search CPU, HEC, SC4S, Edge). Select a problem to see the evidence, an AI suggested fix, a sample config and how to check it, and, when the suggestion is to open a Splunk support ticket, a ticket you can copy. A human must click Approve or Dismiss before anything is recorded. Nothing is applied, and no ticket is filed |
-| **Alerts** | **Be told.** 23 alerts, each one saved search that ships turned off. Grouped by area, a card with findings right now is tinted red (error or severe alerts) or amber (warning alerts) and says how many findings and what they affect, with a banner at the top that links to each one. Each says what it checks and when it fires, shows whether it is on, when it last ran and fired, runs live with Check now, and asks the AI for a cause and fix. Alerts and the agent run the same checks; see [Alerts and the agent](#alerts-and-the-agent) |
+| **Alerts** | **Be told.** 23 alerts, each one saved search that ships turned off. Grouped by area, a card with findings right now is tinted red (error or severe alerts) or amber (warning alerts) and says how many findings and what they affect, with a banner at the top that links to each one. Each says what it checks and when it fires, shows whether it is on, when it last ran and fired, turns on or off with one button (**Turn on all alerts** does the rest at once, except the digest), runs live with Check now, and asks the AI for a cause and fix. Alerts and the agent run the same checks; see [Alerts and the agent](#alerts-and-the-agent) |
 | **Reports** | Timestamped HTML report: one compilation of the statistics collected across the health pages, or a targeted report for a single dashboard, including Knowledge objects. Tick apps to limit that section. Indexed events are listed by the index being written, with events per second, hosts, and sourcetypes |
 | **AI Provider Setup** | Set AI provider, model, and key in the UI, then SAVE to the search-head config lookup |
 
@@ -70,7 +70,7 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.113.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.113.spl)** — 1.7.113
+- **[splunk_exec_health-1.7.114.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.114.spl)** — 1.7.114
 - **[splunk_exec_health-1.7.106.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.106.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
@@ -83,7 +83,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.113.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.114.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -120,7 +120,7 @@ Other roles, `power` included, can still save private searches and dashboards in
 access = read : [ * ], write : [ admin, power, sc_admin ]
 ```
 
-The handler logs every click that writes (`act <name> by=<user>`), every self-heal apply (`heal apply`) and every knowledge-object disable (`ko disable`) to `splunkd.log`. It never logs search values or the AI key. Find them with:
+The handler logs every click that writes (`act <name> by=<user>`), every self-heal apply (`heal apply`), every alert turned on or off (`alert switch`) and every knowledge-object disable (`ko disable`) to `splunkd.log`. It never logs search values or the AI key. Find them with:
 
 ```
 index=_internal sourcetype=splunkd "healthdash"
@@ -134,7 +134,7 @@ index=_internal sourcetype=splunkd "healthdash"
 
 ## Enable alerts
 
-Health alerts ship with `enableSched = 0` and **no email action**. That is intentional: this app must not send mail until you decide it should. The **Exec Health Cache - …** searches are the exception: they ship scheduled because they only refresh this app's KV Store caches and never alert (see [Result caches](#result-caches-large-estates)). So does **Exec Health Setup - Add starter feed catalog rows**, which fills the feed list once after install and then writes nothing (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)).
+Health alerts ship with `enableSched = 0` and **no email action**. That is intentional: this app must not send mail until you decide it should. The Alerts page can turn an alert on for you, but that only starts its schedule; it never adds an email or other action. The **Exec Health Cache - …** searches are the exception: they ship scheduled because they only refresh this app's KV Store caches and never alert (see [Result caches](#result-caches-large-estates)). So does **Exec Health Setup - Add starter feed catalog rows**, which fills the feed list once after install and then writes nothing (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)).
 
 1. **Settings > Searches, reports, and alerts** (filter to this app).
 2. Enable the core alerts after you have confirmed the searches return expected rows on your stack. Self-heal does not turn alerts on; that stays your decision.
@@ -155,6 +155,8 @@ Do not put SMTP passwords, Slack webhook URLs, API tokens, or HEC token **secret
 ## Alerts page
 
 **Alerts** (view `health_alerts`, under **Fix and Be Told**) lists every alert this app ships: 23, in eight areas. Each is one saved search that ships with `enableSched = 0` and no email action. Open a card to see what it checks, when it fires, who set each threshold (Splunk or this app), its documentation, and when it last ran and fired. **Check now** runs the same search live; **Ask AI: cause and fix** explains a result. Use **Show** and **Find** to narrow the list.
+
+**Turn on / Turn off.** The button inside each card, and **Turn on all alerts** at the top, start or stop an alert's schedule after a confirm. This is the only thing the page writes to Splunk. The handler (`POST healthdash/alert`) accepts only the names of the alerts in `default/savedsearches.conf` (the searches that set `alert.severity`), sets `is_scheduled` (and enables the search if it was disabled), and never changes an alert action, schedule or search text, so turning one on sends nothing until you add an action in Splunk Web. **Turn on all alerts** skips the digest, which repeats the others. It needs a role that can edit this app's saved searches (admin or sc_admin by default). The change is logged as `alert switch` in `splunkd.log`.
 
 The alerts were compared with the Splunk Cloud **Cloud Monitoring Console (CMC)** preconfigured alerts ([Use the Alerts dashboard](https://help.splunk.com/en/splunk-cloud-platform/administer/admin-manual/10.8/monitor-your-splunk-cloud-platform-deployment/use-the-alerts-dashboard)): HEC 503 errors, bucket size and range, cache activity transfer, Universal and Heavy forwarder end of support, high-memory searches, TLS and mTLS faults, blocked indexer queues, ingest volume, new data in `lastchanceindex`, quarantined CSV lookups, S3 scan volume, skipped searches, storage capacity, SVC utilization, and missing forwarders. Only three overlap, and they are kept on request: missing forwarders, saturated event-processing queues, and skipped search percentage. The Monitoring Console platform alerts for memory, disk, indexer processor, search peers, licensing, and data in the catch-all index are not here, because the Monitoring Console already ships them.
 
@@ -393,5 +395,5 @@ bash tools/package.sh
 `tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/splunkiqai.py` and `bin/healthdash.py` as the only Python, and no `local/` or `tools/`. AppInspect 4.x under Python 3.10 should report 0 failures under both the `cloud` and `private_app` tags. The warnings it still shows are expected: `collections.conf` is present (informational), the two Python files are Python 3 only, the `[outputlookup]` stanza in `commands.conf` overrides a built-in that has no script of its own, and two checks (binary compatibility and symlinks) only run on Linux or through the AppInspect API. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.113.spl --mode precert --included-tags cloud --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.114.spl --mode precert --included-tags cloud --included-tags private_app
 ```

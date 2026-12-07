@@ -1,6 +1,6 @@
 /* Alerts page: every alert this app ships, grouped by area, with its state, live results, and an AI explanation.
    Each card says when the Data Quality Agent shows the same problem. Reads run named searches only. Ask AI is the one click-only search (alert_ai); its reply is
-   shown here and is not stored. Nothing on this page changes Splunk. */
+   shown here and is not stored. The Turn on and Turn off buttons are the only writes: they change one alert's schedule flag after a confirm, and never an alert action. */
 (function () {
   var ALERTS = window.SplunkIQAlerts || [];
   var MAX_ROWS = 25;
@@ -11,6 +11,7 @@
   var running = {};
   var asking = {};
   var opened = {};
+  var switching = {};
 
   Health.link('agent', 'data_quality_agent');
   Health.link('agent2', 'data_quality_agent');
@@ -114,6 +115,14 @@
       + '. Use the alert to be told; use the agent to work out the fix. If you also turn on the digest, you will be told twice.</p>';
   }
 
+  function switchButton(alert, s) {
+    var on = s.enabled === 'ENABLED';
+    var busy = switching[alert.id];
+    return '<button type="button" class="btn' + (on ? ' secondary' : '') + '" data-act="' + (on ? 'off' : 'on') + '" data-id="' + esc(alert.id) + '"'
+      + (busy || s.enabled === 'UNKNOWN' ? ' disabled' : '') + '>'
+      + (busy ? (on ? 'Turning off…' : 'Turning on…') : (on ? 'Turn off' : 'Turn on')) + '</button>';
+  }
+
   function card(alert) {
     var s = stateOf(alert);
     var st = cardState(alert);
@@ -141,6 +150,7 @@
       + '</dl>';
     html += agentNote(alert);
     html += '<div class="alert-actions">'
+      + switchButton(alert, s) + ' '
       + '<button type="button" class="btn secondary" data-act="check" data-id="' + esc(alert.id) + '"' + (running[alert.id] ? ' disabled' : '') + '>'
       + (running[alert.id] ? 'Checking…' : 'Check now (' + esc(windowLabel(alert.window)) + ')') + '</button>';
     if (s.count) {
@@ -267,7 +277,9 @@
         var alert = byId(btn.getAttribute('data-id'));
         if (!alert) return;
         opened[alert.id] = true;
-        if (btn.getAttribute('data-act') === 'check') check(alert);
+        var act = btn.getAttribute('data-act');
+        if (act === 'check') check(alert);
+        else if (act === 'on' || act === 'off') setAlert(alert, act, true);
         else ask(alert);
       });
     });
@@ -306,6 +318,31 @@
     }).then(function () {
       running[alert.id] = false;
       paint();
+    });
+  }
+
+  // Turn an alert on or off. The server checks the name against this app's alerts, so a changed page cannot reach other searches.
+  // Alerts ship with no email or other action, so on its own turning one on only schedules the check.
+  function setAlert(alert, state, ask) {
+    if (switching[alert.id]) return Promise.resolve(false);
+    if (ask && !window.confirm((state === 'on' ? 'Turn on "' : 'Turn off "') + alert.title + '"?\n\n'
+      + (state === 'on'
+        ? 'It will run on its schedule (' + alert.schedule + '). It sends no email until you add an alert action in Splunk Web. Findings are listed under Activity > Triggered Alerts.'
+        : 'It stops running on its schedule. Its search and settings stay as they are.'))) return Promise.resolve(false);
+    switching[alert.id] = true;
+    delete errors[alert.id];
+    paint();
+    return Health.alertSwitch({ tok_alert_name: alert.name, tok_alert_state: state, tok_alert_confirm: 'yes' }).then(function () {
+      status[alert.name] = Object.assign({}, status[alert.name] || {}, { title: alert.name, enabled: state === 'on' ? 'ENABLED' : 'DISABLED' });
+      return true;
+    }, function (error) {
+      errors[alert.id] = 'Could not turn ' + state + ' this alert: ' + (error && error.message ? error.message : error)
+        + '. Changing an alert needs a role that can edit this app\'s saved searches.';
+      return false;
+    }).then(function (done) {
+      switching[alert.id] = false;
+      paint();
+      return done;
     });
   }
 
@@ -371,6 +408,25 @@
       var batch = queue.splice(0, 3);
       if (!batch.length) { btn.disabled = false; return Promise.resolve(); }
       return Promise.all(batch.map(check)).then(next);
+    }
+    next();
+  });
+  // Turn on every alert that is off, except the digest. The digest repeats the other alerts, so both on would tell you twice.
+  document.getElementById('turnOnAll').addEventListener('click', function () {
+    var btn = this;
+    var todo = ALERTS.filter(function (a) { return stateOf(a).enabled === 'DISABLED' && (a.agent || []).indexOf('*') < 0; });
+    if (!todo.length) { document.getElementById('status').textContent = 'Every alert except the digest is already on.'; return; }
+    if (!window.confirm('Turn on ' + todo.length + ' alert' + (todo.length === 1 ? '' : 's') + '?\n\nEach runs on its own schedule. None sends email until you add an alert action in Splunk Web. The digest stays off because it repeats the others.')) return;
+    btn.disabled = true;
+    var done = 0, failed = 0;
+    function next() {
+      var a = todo.shift();
+      if (!a) {
+        btn.disabled = false;
+        document.getElementById('status').textContent = 'Turned on ' + done + (failed ? '; ' + failed + ' could not be changed (open the card for the reason)' : '') + '.';
+        return Promise.resolve();
+      }
+      return setAlert(a, 'on', false).then(function (ok) { if (ok) done++; else failed++; return next(); });
     }
     next();
   });

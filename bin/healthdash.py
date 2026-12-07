@@ -21,6 +21,11 @@ re-enables the cache and setup searches this app ships scheduled
 that missed a scheduled run. Alerts ship off on purpose and are left to admins:
 heal never turns them on or runs them. It recomputes the plan itself on apply.
 
+The Alerts page can turn one of this app's alerts on or off after a confirmed click
+(POST alert). Only names of searches that set alert.severity in
+default/savedsearches.conf are accepted, and only the schedule flag changes: no
+alert action, schedule or search text is touched, so turning one on sends nothing.
+
 Knowledge objects can be disabled from that page after a confirmed click.
 That POST only disables a dashboard, app, or macro that already exists, and
 it never deletes anything. Lookup files have no disable in Splunk, so they
@@ -88,6 +93,9 @@ PARAMS = {
     "tok_ko_name": (r"^[\w.:(),\-]{1,200}$", "none"),
     "tok_ko_owner": (r"^[\w.\-]{1,128}$", "nobody"),
     "tok_ko_confirm": (r"^(yes|no)$", "no"),
+    "tok_alert_name": (r"^Exec Health (?:Alert )?- [^\"\\`$\r\n|\[\]]{1,200}$", "none"),
+    "tok_alert_state": (r"^(none|on|off)$", "none"),
+    "tok_alert_confirm": (r"^(yes|no)$", "no"),
 }
 
 WRITES = {"decide", "ask", "ticket", "save_config", "conn_test", "ko_cleanup", "ko_classify", "alert_ai"}
@@ -105,6 +113,9 @@ CRED_PATH = f"/servicesNS/nobody/{APP}/storage/passwords"
 # period may still be running, so it is not yet missed.
 HEAL_WINDOWS = {"1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
 HEAL_PARAMS = ("tok_heal_window", "tok_heal_confirm")
+# Alerts page: turn one of this app's alerts on or off. Only the schedule flag is changed.
+# Alert actions (email and so on) are never touched, so turning an alert on cannot send anything.
+ALERT_PARAMS = ("tok_alert_name", "tok_alert_state", "tok_alert_confirm")
 HEAL_GRACE_SEC = 900
 HEAL_COVER_BEFORE = 120
 HEAL_COVER_AFTER = 300
@@ -258,6 +269,27 @@ def _shipped_names() -> list:
     return names
 
 
+def _alert_names() -> list:
+    """The alerts this app ships: every saved search that sets alert.severity.
+
+    This is the only list the alert switch will act on, so it cannot be pointed at a
+    cache, the setup search, or a search from another app.
+    """
+    path = os.path.join(os.path.dirname(__file__), "..", "default", "savedsearches.conf")
+    names = []
+    current = None
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            match = re.fullmatch(r"\[(Exec Health [^\]\r\n]{1,200})\]\s*", line)
+            if match:
+                current = match.group(1)
+            elif line.startswith("["):
+                current = None
+            elif current and re.match(r"alert\.severity\s*=", line) and current not in names:
+                names.append(current)
+    return names
+
+
 def _flag(value) -> bool:
     return str(value).strip().lower() in ("1", "true")
 
@@ -402,6 +434,9 @@ class HealthDashHandler(PersistentServerConnectionApplication):
             if method == "post" and path == "heal":
                 body = self._body(args)
                 return self._heal_apply_response(session_key, user, body.get("params") or {})
+            if method == "post" and path == "alert":
+                body = self._body(args)
+                return self._alert_switch_response(session_key, user, body.get("params") or {})
             if method == "post" and path == "ko":
                 body = self._body(args)
                 return self._ko_disable_response(session_key, user, body.get("params") or {})
@@ -567,8 +602,8 @@ class HealthDashHandler(PersistentServerConnectionApplication):
 
     # -- self-heal -----------------------------------------------------------
 
-    def _saved_searches(self, session_key: str) -> dict:
-        """The searches heal may touch (see _shipped_names) that exist, keyed by name."""
+    def _saved_searches(self, session_key: str, names=None) -> dict:
+        """The named searches (default: the ones heal may touch, see _shipped_names) that exist, keyed by name."""
         try:
             response, content = rest.simpleRequest(
                 f"/servicesNS/-/{APP}/saved/searches",
@@ -585,7 +620,7 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         except Exception as exc:  # noqa: BLE001
             logger.warning("heal list failed: %s", exc)
             raise SearchFailed("could not read saved searches") from exc
-        shipped = set(_shipped_names())
+        shipped = set(_shipped_names() if names is None else names)
         found = {}
         for entry in payload.get("entry") or []:
             name = entry.get("name") or ""
@@ -766,6 +801,42 @@ class HealthDashHandler(PersistentServerConnectionApplication):
         logger.info("heal apply window=%s by=%s: %s", window_key, user,
                     "; ".join("%s=%s" % (r["search"], r["status"]) for r in rows))
         return self._render({"success": True, "rows": rows})
+
+    def _alert_switch_response(self, session_key: str, user: str, params: dict) -> dict:
+        """Turn one shipped alert on (scheduled, not disabled) or off (not scheduled).
+
+        Nothing else changes: no alert action, no schedule, no search text.
+        """
+        try:
+            values = _checked(ALERT_PARAMS, params if isinstance(params, dict) else {})
+        except ValueError:
+            return self._render({"success": False, "error": "That alert cannot be changed from this page"}, 400)
+        name, state = values["tok_alert_name"], values["tok_alert_state"]
+        if values["tok_alert_confirm"] != "yes" or state not in ("on", "off"):
+            return self._render({"success": False, "error": "Confirm before changing an alert"}, 400)
+        if name not in _alert_names():
+            return self._render({"success": False, "error": "That is not one of this app's alerts"}, 400)
+        try:
+            info = self._saved_searches(session_key, [name]).get(name)
+            if info is None:
+                raise SearchFailed("that alert is not installed. Restart Splunk or reinstall the app")
+            base = (f"/servicesNS/{quote(info['owner'], safe='')}/{APP}"
+                    f"/saved/searches/{quote(name, safe='')}")
+            was_on = not info["disabled"] and info["scheduled"]
+            if state == "on":
+                if info["disabled"]:
+                    self._post(session_key, base + "/enable", {"output_mode": "json"})
+                if not info["scheduled"]:
+                    self._post(session_key, base, {"is_scheduled": "1", "output_mode": "json"})
+            elif info["scheduled"]:
+                self._post(session_key, base, {"is_scheduled": "0", "output_mode": "json"})
+        except SearchFailed as exc:
+            return self._render({"success": False, "error": str(exc)}, 500)
+        logger.info("alert switch name=%s state=%s by=%s", name, state, user)
+        return self._render({"success": True, "rows": [{
+            "alert": name, "state": "ENABLED" if state == "on" else "DISABLED",
+            "changed": "no" if (state == "on") == was_on else "yes", "error": "",
+        }]})
 
     def _get_json(self, session_key: str, path: str) -> dict:
         try:
