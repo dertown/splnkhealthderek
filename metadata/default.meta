@@ -1,9 +1,9 @@
 []
-access = read : [ * ], write : [ admin, power, sc_admin ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = none
 
 [views]
-access = read : [ * ], write : [ admin, power, sc_admin ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = none
 
 [savedsearches]

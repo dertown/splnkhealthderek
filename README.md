@@ -107,8 +107,7 @@ Every page runs its searches as the signed-in user through the REST endpoint `/d
 | What | Who (default.meta) | Also needs |
 | --- | --- | --- |
 | Open the pages and read every panel | everyone (`read : [ * ]`) | `search`, `rest_properties_get`, and read access to `_internal`, `_introspection` and `_metrics` |
-| Edit this app's views and other objects with no stanza of their own | `admin`, `power`, `sc_admin` | — |
-| Edit saved searches, macros, lookups and transforms | `admin`, `sc_admin` | — |
+| Edit or share this app's views, saved searches, macros, lookups, transforms, KV Store collections and every other shipped object | `admin`, `sc_admin` | — |
 | Edit the feed list and HEC token names (`exec_health_feed_catalog`, `exec_health_hec_token_map`) | write: `admin`, `sc_admin` | — |
 | Record APPROVE / DISMISS (`dq_agent_approvals`) and AI suggestions (`dq_agent_ai_suggestions`) | write: `admin`, `sc_admin` | — |
 | See or change the AI provider settings (`dq_agent_ai_config`) | `admin`, `sc_admin` only | — |
@@ -117,7 +116,12 @@ Every page runs its searches as the signed-in user through the REST endpoint `/d
 | Self-heal on Host Heartbeat (enable and run this app's cache and setup searches) | write on saved searches: `admin`, `sc_admin` | `schedule_search` |
 | Disable a dashboard, macro or app from Knowledge objects | write on that object in its own app | to disable an app, a role that can manage apps (`admin` or `sc_admin`) |
 
-To let another role use a feature, add the role to the matching stanza in `metadata/local.meta`, not `default.meta`, so an upgrade keeps it.
+Other roles, `power` included, can still save private searches and dashboards in this app, but cannot change or share its objects. To let another role use a feature, add the role to the matching stanza in `metadata/local.meta`, not `default.meta`, so an upgrade keeps it. For example, to let `power` edit the app's dashboards again:
+
+```
+[views]
+access = read : [ * ], write : [ admin, power, sc_admin ]
+```
 
 The handler logs every click that writes (`act <name> by=<user>`), every self-heal apply (`heal apply`) and every knowledge-object disable (`ko disable`) to `splunkd.log`. It never logs search values or the AI key. Find them with:
 

@@ -431,6 +431,12 @@ def check_meta() -> None:
             err("default.meta", f"[{stanza}] export must be none or system")
         if "access" in keys and not re.fullmatch(r"read\s*:\s*\[[^\]]*\](\s*,\s*write\s*:\s*\[[^\]]*\])?", keys["access"]):
             err("default.meta", f"[{stanza}] malformed access {keys['access']!r}")
+        # Least privilege: only admin and sc_admin change shipped objects. Admins
+        # widen access in metadata/local.meta, which upgrades keep.
+        write = re.search(r"write\s*:\s*\[([^\]]*)\]", keys.get("access", ""))
+        extra = sorted({r.strip() for r in write.group(1).split(",")} - {"admin", "sc_admin"}) if write else []
+        if extra:
+            err("default.meta", f"[{stanza}] write must list only admin and sc_admin, not {', '.join(extra)}")
 
 
 def check_manifest(app_conf: dict) -> None:
