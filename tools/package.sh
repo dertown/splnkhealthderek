@@ -104,7 +104,7 @@ required = [
 missing = [item for item in required if item not in names]
 if missing:
     raise SystemExit("Missing required Cloud files: " + ", ".join(missing))
-for runtime_csv in ("dq_agent_ai_config.csv", "dq_agent_approvals.csv"):
+for runtime_csv in ("dq_agent_ai_config.csv", "dq_agent_approvals.csv", "feed_catalog.csv", "hec_token_map.csv"):
     if "splunk_exec_health/lookups/" + runtime_csv in names:
         raise SystemExit(runtime_csv + " must not ship in the package; runtime data lives in KV Store and an upgrade would wipe it")
 print(f"packaged {path} ({path.stat().st_size} bytes, {len(names)} entries)")

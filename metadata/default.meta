@@ -1,9 +1,9 @@
 []
-access = read : [ * ], write : [ admin, power, sc_admin ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = none
 
 [views]
-access = read : [ * ], write : [ admin, power, sc_admin ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = none
 
 [savedsearches]
@@ -31,6 +31,14 @@ access = read : [ * ], write : [ admin, sc_admin ]
 export = none
 
 [collections/dq_agent_ai_suggestions]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[collections/exec_health_feed_catalog]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[collections/exec_health_hec_token_map]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = none
 

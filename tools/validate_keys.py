@@ -409,7 +409,12 @@ def check_savedsearches() -> dict:
             err("savedsearches.conf", f"[{stanza}] cache searches must not track alerts")
         if cache and "outputlookup exec_health_cache_" not in keys.get("search", ""):
             err("savedsearches.conf", f"[{stanza}] cache searches may only write exec_health_cache_* collections")
-        if keys.get("enableSched") != "0" and not cache:
+        setup = stanza.startswith("Exec Health Setup - ")
+        if setup and keys.get("alert.track") != "0":
+            err("savedsearches.conf", f"[{stanza}] setup searches must not track alerts")
+        if setup and re.findall(r"outputlookup(?:\s+\w+=\S+)*\s+(\w+)", keys.get("search", "")) != ["feed_catalog"]:
+            err("savedsearches.conf", f"[{stanza}] setup searches may only write feed_catalog")
+        if keys.get("enableSched") != "0" and not cache and not setup:
             warn("savedsearches.conf", f"[{stanza}] ships enabled; README says alerts ship disabled")
         if keys.get("action.email") not in (None, "0"):
             warn("savedsearches.conf", f"[{stanza}] ships with an email action")
@@ -426,6 +431,12 @@ def check_meta() -> None:
             err("default.meta", f"[{stanza}] export must be none or system")
         if "access" in keys and not re.fullmatch(r"read\s*:\s*\[[^\]]*\](\s*,\s*write\s*:\s*\[[^\]]*\])?", keys["access"]):
             err("default.meta", f"[{stanza}] malformed access {keys['access']!r}")
+        # Least privilege: only admin and sc_admin change shipped objects. Admins
+        # widen access in metadata/local.meta, which upgrades keep.
+        write = re.search(r"write\s*:\s*\[([^\]]*)\]", keys.get("access", ""))
+        extra = sorted({r.strip() for r in write.group(1).split(",")} - {"admin", "sc_admin"}) if write else []
+        if extra:
+            err("default.meta", f"[{stanza}] write must list only admin and sc_admin, not {', '.join(extra)}")
 
 
 def check_manifest(app_conf: dict) -> None:
@@ -477,13 +488,17 @@ def check_search_refs(where: str, query: str, macros: dict, transforms: dict) ->
             err(where, f"lookup '{table}' is not defined in transforms.conf")
             continue
         fname = transforms[table].get("filename")
-        if not fname:
+        if fname:
+            path = ROOT / "lookups" / fname
+            if not path.is_file():
+                continue
+            with path.open(newline="", encoding="utf-8") as fh:
+                header = next(csv.reader(fh))
+        elif transforms[table].get("fields_list"):
+            fname = "fields_list"
+            header = [f.strip() for f in transforms[table]["fields_list"].split(",")]
+        else:
             continue
-        path = ROOT / "lookups" / fname
-        if not path.is_file():
-            continue
-        with path.open(newline="", encoding="utf-8") as fh:
-            header = next(csv.reader(fh))
         if in_field not in header:
             err(where, f"lookup {table}: input field '{in_field}' not a column of {fname} {header}")
         for out in [o.strip().split()[0] for o in outputs.split(",") if o.strip()]:

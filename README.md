@@ -17,7 +17,7 @@ Inside the app, **Help → README** is the operator guide and **Help → About**
 | **HEC Token Performance** | Events per HEC token, 1-hour rolling window, flag if a ~100 eps token sits at 0 for 5+ minutes. Handler errors list the client, token, index, and sourcetype. A flow shows client → HEC token → index, with the sourcetype on the index step. Also lists HEC token configuration load failures, line-breaking truncation, and timestamp parse warnings |
 | **SC4S Syslog & Edge/Ingest Processors** | Events per syslog source, Edge Processor in vs out, filter efficiency, dropped / queue metrics |
 | **Knowledge objects** | A simple inventory of dashboards, apps, macros, and lookup files on this search head. App names fill the filter as soon as the page opens; tick the apps you want to view. Ask AI to clean up sends unused counts to the saved AI provider for disable suggestions and an estimated search-head savings range (estimates, not measurements). Disable turns off a dashboard, app, or macro after you confirm. Lookup files cannot be disabled |
-| **Data Topology** | The map opens as a summary: site (a shared domain, or an IPv4 /16) → ingestion path → sourcetype family → index. The busiest eight of each are named, and the rest is one Other node whose count still includes that tail. Hover a node to light its path through the map. Click a site, path, family, or index to open the hosts and sourcetypes inside it. Windows stays one family on the summary. Opening it lists the sourcetypes in the index; WinEventLog and XmlWinEventLog are split by the event-log channel in the source. Click Overview to return. Feeds you expect are a list in `lookups/feed_catalog.csv`: gone quiet, wrong sourcetype, and sources new this week. A catch-all index is any row whose state is catchall. The starting names are quarantine, lastchance, and main. Delete the ones this stack does not use. Click a host for its first/latest event and its own 24h trend (liveness stays on Host Heartbeat) |
+| **Data Topology** | The map opens as a summary: site (a shared domain, or an IPv4 /16) → ingestion path → sourcetype family → index. The busiest eight of each are named, and the rest is one Other node whose count still includes that tail. Hover a node to light its path through the map. Click a site, path, family, or index to open the hosts and sourcetypes inside it. Windows stays one family on the summary. Opening it lists the sourcetypes in the index; WinEventLog and XmlWinEventLog are split by the event-log channel in the source. Click Overview to return. Feeds you expect are the `feed_catalog` lookup, kept in KV Store (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)): gone quiet, wrong sourcetype, and sources new this week. A catch-all index is any row whose state is catchall. The starting names are quarantine, lastchance, and main. Delete the ones this stack does not use. Click a host for its first/latest event and its own 24h trend (liveness stays on Host Heartbeat) |
 | **Derek+ Data Quality Agent** | Agentic loop over health tiles and learned ingest bounds (instance features, silent hosts, each host's heartbeat gap, same-hour ingest, search CPU, HEC, SC4S, Edge). A host still on its usual heartbeat whose hour is below that hour's level is a stopped input. When an AI provider is saved, it also checks the sample config and the fix check. If the suggestion is to open a Splunk support ticket, Generate fills a ticket you can copy. A human must click APPROVE or DISMISS before anything is recorded. Nothing is applied, and no ticket is filed. |
 | **Reports** | Timestamped HTML report: one compilation of the statistics collected across the health pages, or a targeted report for a single dashboard, including Knowledge objects. Tick apps to limit that section. Indexed events are listed by the index being written, with events per second, hosts, and sourcetypes |
 | **AI provider setup** | Set AI provider, model, and key in the UI, then SAVE to the search-head config lookup |
@@ -45,7 +45,7 @@ The app does not use cluster-manager REST, SHC captain REST, modular inputs, `in
 | HEC throughput | `_introspection` `sourcetype=http_event_collector_metrics` `data.series=http_event_collector_token` | event search |
 | HEC request failures | `_internal` `component=HttpInputDataHandler` (`token name=`) | event search |
 | Edge Processor | `_metrics` (`processor_events_in_total` and related counters) | `mstats rate_sum` |
-| SC4S / syslog | macros `exec_health_idx` / `exec_health_sc4s_idx` | `tstats` + optional event search |
+| SC4S / syslog | macros `exec_health_idx` / `exec_health_sc4s_idx` | `tstats`, then an event search over only the indexes and sourcetypes where `tstats` found SC4S data |
 | Knowledge objects | REST `data/ui/views`, `apps/local`, `admin/macros`, `data/lookup-table-files`; last used from `_internal` UI access and `sourcetype=scheduler` | `rest` + event search |
 
 The viewing role needs search access to `_internal`, `_audit`, and `_introspection` (HEC per-token metrics live in `_introspection`). The ingestion-path map also reads `_dsphonehome`, `_dsclient`, and `_dsappevent`, which exist on Splunk Enterprise 9.2+ deployment servers; if they are absent, the map still works and simply has no deployment-client evidence. Add `_metrics` if you use Edge Processor. On Splunk Cloud, `sc_admin` has this by default; grant those indexes to other roles that should open the app.
@@ -73,8 +73,8 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.100.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.100.spl)** — 1.7.100
-- **[splunk_exec_health-1.7.99.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.99.spl)** — previous
+- **[splunk_exec_health-1.7.102.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.102.spl)** — 1.7.102
+- **[splunk_exec_health-1.7.100.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.100.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -86,7 +86,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.100.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.102.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -98,7 +98,36 @@ Grant the viewing role:
 - Capabilities: `search`, `rest_properties_get` (standard for power / sc_admin)
 - To save the AI provider key or use the AI provider: `list_storage_passwords` (sc_admin and admin have it). See [Optional AI provider](#optional-ai-provider).
 
-On Cloud, override `exec_health_idx` and `exec_health_sc4s_idx` if `index=*` is too broad for your workload limits.
+Both index macros default to `*`, and that is safe on Cloud: `exec_health_idx` feeds only `tstats`, and the SC4S error search reads raw events only where `tstats` found SC4S data. Override them only if your role must not see some indexes, or to exclude indexes from every panel.
+
+### Roles and capabilities
+
+Every page runs its searches as the signed-in user through the REST endpoint `/data/healthdash`, so Splunk's own index access and object permissions apply. The app adds no role and no capability. `metadata/default.meta` sets who may change the app's objects:
+
+| What | Who (default.meta) | Also needs |
+| --- | --- | --- |
+| Open the pages and read every panel | everyone (`read : [ * ]`) | `search`, `rest_properties_get`, and read access to `_internal`, `_introspection` and `_metrics` |
+| Edit or share this app's views, saved searches, macros, lookups, transforms, KV Store collections and every other shipped object | `admin`, `sc_admin` | — |
+| Edit the feed list and HEC token names (`exec_health_feed_catalog`, `exec_health_hec_token_map`) | write: `admin`, `sc_admin` | — |
+| Record APPROVE / DISMISS (`dq_agent_approvals`) and AI suggestions (`dq_agent_ai_suggestions`) | write: `admin`, `sc_admin` | — |
+| See or change the AI provider settings (`dq_agent_ai_config`) | `admin`, `sc_admin` only | — |
+| Run `derekaiping` (AI connection test, ASK, ticket, cleanup advice) | `admin`, `sc_admin` only | `list_storage_passwords` |
+| Save or read the AI provider key (`storage/passwords`, realm `splunk_exec_health_ai`) | `admin`, `sc_admin` only | `list_storage_passwords` |
+| Self-heal on Host Heartbeat (enable and run this app's cache and setup searches) | write on saved searches: `admin`, `sc_admin` | `schedule_search` |
+| Disable a dashboard, macro or app from Knowledge objects | write on that object in its own app | to disable an app, a role that can manage apps (`admin` or `sc_admin`) |
+
+Other roles, `power` included, can still save private searches and dashboards in this app, but cannot change or share its objects. To let another role use a feature, add the role to the matching stanza in `metadata/local.meta`, not `default.meta`, so an upgrade keeps it. For example, to let `power` edit the app's dashboards again:
+
+```
+[views]
+access = read : [ * ], write : [ admin, power, sc_admin ]
+```
+
+The handler logs every click that writes (`act <name> by=<user>`), every self-heal apply (`heal apply`) and every knowledge-object disable (`ko disable`) to `splunkd.log`. It never logs search values or the AI key. Find them with:
+
+```
+index=_internal sourcetype=splunkd "healthdash"
+```
 
 ### Splunk Enterprise
 
@@ -108,22 +137,21 @@ On Cloud, override `exec_health_idx` and `exec_health_sc4s_idx` if `index=*` is 
 
 ## Enable alerts
 
-Health alerts ship with `enableSched = 0` and **no email action**. That is intentional: this app must not send mail until you decide it should. The **Exec Health Cache - …** searches are the exception: they ship scheduled because they only refresh this app's KV Store caches and never alert (see [Result caches](#result-caches-large-estates)).
+Health alerts ship with `enableSched = 0` and **no email action**. That is intentional: this app must not send mail until you decide it should. The **Exec Health Cache - …** searches are the exception: they ship scheduled because they only refresh this app's KV Store caches and never alert (see [Result caches](#result-caches-large-estates)). So does **Exec Health Setup - Add starter feed catalog rows**, which fills the feed list once after install and then writes nothing (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)).
 
 1. **Settings > Searches, reports, and alerts** (filter to this app).
-2. Enable the core alerts after you have confirmed the searches return expected rows on your stack. Or use **Self-heal** on Host Heartbeat (below), which turns them on for you after a confirmed click.
+2. Enable the core alerts after you have confirmed the searches return expected rows on your stack. Self-heal does not turn alerts on; that stays your decision.
 3. Add an email (or Slack) action **in Splunk Web**. On Cloud, use Splunk’s email settings / allowed notification add-ons.
 
 ### Self-heal (Host Heartbeat)
 
-**Check** lists the five shipped Exec Health searches. For each one it shows whether the search is disabled or unscheduled, and how many scheduled runs in the look-back (1, 6 or 24 hours) did not happen. **Heal now** appears only when Check finds something to do. After you confirm it, the heal:
+Self-heal looks after the searches this app ships turned on: the **Exec Health Cache - …** searches the pages read from, and **Exec Health Setup - Add starter feed catalog rows**. If one of them is disabled or skips its runs, its panels fall back to slower live searches. **Check** lists them. For each one it shows whether the search is disabled or unscheduled, and how many scheduled runs in the look-back (1, 6 or 24 hours) did not happen. **Heal now** appears only when Check finds something to do. After you confirm it, the heal:
 
-- turns on each disabled or unscheduled Exec Health search (`enableSched`), and
-- re-runs the newest missed scheduled slot of that search once, with `dispatch.now` set to that slot and alert actions enabled, so Splunk records the triggered alert.
+- turns on each disabled or unscheduled cache or setup search (`enableSched`), and
+- runs each search that missed a run once, now, so its cache is fresh again. These searches have no alert actions.
 
-It never changes the search text, the schedule, or any alert action (email stays as you set it, and off on install). It never touches other saved searches, never deletes anything, and never runs more than one re-run per search. Older missed slots are not replayed. Each apply writes a `heal apply` line to Splunk's internal log. The signed-in user needs write access to saved searches in this app, which `metadata/default.meta` grants to the admin and sc_admin roles.
+The **Exec Health - …** alerts are never touched. They ship off so this app cannot email or page until you decide, and heal does not turn them on or run them. Neither does it touch the hand-run 90-day backfill. It never changes the search text or the schedule, never touches other saved searches, never deletes anything, and runs each search at most once per apply. Each apply writes a `heal apply` line to Splunk's internal log. The signed-in user needs write access to saved searches in this app, which `metadata/default.meta` grants to the admin and sc_admin roles.
 
-The first time you press Heal now on a new install, the five searches that ship off will be turned on. Check the list before you confirm.
 
 Do not put SMTP passwords, Slack webhook URLs, API tokens, or HEC token **secrets** in `default/` or `local/` of this app. Notification credentials belong in Splunk’s alert-action / email configuration, not in source control.
 
@@ -185,8 +213,8 @@ Override these macros in **Settings > Advanced search > Search macros** (or `loc
 
 | Macro | Default | Meaning |
 | --- | --- | --- |
-| `exec_health_idx` | `*` | Index glob for `tstats` |
-| `exec_health_sc4s_idx` | `*` | Index glob for SC4S error event searches |
+| `exec_health_idx` | `*` | Index glob for the `tstats` panels. They read index metadata, not raw events, so `*` is cheap and counts every host |
+| `exec_health_sc4s_idx` | `*` | Outer bound for the SC4S error searches. They read raw events only in the index and sourcetype pairs where `tstats` found SC4S or syslog data in the same window |
 | `exec_health_sigma` | `2` | Stdevs below host mean → ALERT |
 | `exec_health_silence_sec` | `3600` | Seconds without data → DATA SILENT |
 | `exec_health_latency_sec` | `300` | p95 index lag (seconds) before a host is DELAYED; HIGH at 3× |
@@ -206,7 +234,42 @@ Override these macros in **Settings > Advanced search > Search macros** (or `loc
 | `exec_health_ai_endpoint` | `none` | Provider URL; Cisco/Azure must be set |
 | `exec_health_ai_inbox` | `_internal` unconfigured sourcetype | Legacy (unused; replies are stored with the request) |
 
-Map HEC token input names to display names in `lookups/hec_token_map.csv`. Columns are `token,token_name,owner`, where `token` is the HEC input name exactly as it appears in `data.token_name` — never the HEC token secret.
+## Edit the feed list and HEC token names
+
+Both lists are KV Store lookups, so an app upgrade keeps your rows. Admins (`admin`, `sc_admin`) can change them; everyone can read them.
+
+| Lookup | Collection | Columns |
+| --- | --- | --- |
+| `feed_catalog` | `exec_health_feed_catalog` | `kind` (always `index`), `index`, `expected_sourcetype`, `expected_state` (`active`, `catchall` or `disabled_expected`), `min_silence_minutes`, `notes` |
+| `hec_token_map` | `exec_health_hec_token_map` | `token` (the HEC input name exactly as in `data.token_name`, never the token secret), `token_name`, `owner` |
+
+Edit them with the Splunk App for Lookup File Editing, or with a search. Add or change a feed (using `kind:index` as the key replaces that index's row):
+
+```
+| makeresults
+| eval _key="index:firewall", kind="index", index="firewall", expected_sourcetype="pan:traffic", expected_state="active", min_silence_minutes="30", notes="Perimeter firewalls"
+| fields - _time
+| outputlookup append=true key_field=_key feed_catalog
+```
+
+Remove a feed:
+
+```
+| inputlookup feed_catalog | where NOT (kind="index" AND index="firewall") | outputlookup feed_catalog
+```
+
+Name a HEC token:
+
+```
+| makeresults
+| eval _key="my_hec_input", token="my_hec_input", token_name="Payments app", owner="payments team"
+| fields - _time
+| outputlookup append=true key_field=_key hec_token_map
+```
+
+**Starter rows.** After install, the scheduled search *Exec Health Setup - Add starter feed catalog rows* copies the starter rows from `lookups/feed_catalog_seed.csv` (an example feed and the catch-all indexes quarantine, lastchance and main) into the feed list once. It runs at startup and then hourly at :27; run it by hand to fill the list right away. It also writes a row with `kind="marker"` that no panel shows. While that row exists, the search writes nothing, so it never touches your edits. Delete the marker only if you want the starter rows back.
+
+**Upgrading from 1.7.100 or earlier.** These lists used to be `lookups/feed_catalog.csv` and `lookups/hec_token_map.csv`, which every upgrade replaced. Add your feeds and token names again with the searches above; after that, upgrades keep them.
 
 ## Heartbeat vs data
 
@@ -230,8 +293,8 @@ Edge tiles use `mstats rate_sum` against the Edge Processor counters in `_metric
 
 - Prefer `tstats` / `mstats` over raw event scans. Ingestion latency on Host Heartbeat now reads `tstats` per host per minute (`min`/`max` of `_indextime`) instead of every raw event in the last 15 minutes, so each figure is within about 30 seconds of the per-event value.
 - License GB/day reads `license_usage.log`, which is already summarized.
-- Default auto-refresh is 5 minutes (15 minutes for the 15-day license series, which covers complete days only).
-- Narrow `exec_health_idx` if `index=*` is too wide (recommended on Splunk Cloud).
+- Pages do not auto-refresh. Each search runs once per page load, and sections that need the same search share one request.
+- Narrow `exec_health_idx` only to exclude indexes from every panel; `tstats` over `*` reads metadata, not raw events.
 
 ### Result caches (large estates)
 
@@ -241,6 +304,7 @@ Each cache record carries the app version that wrote it. After an upgrade, panel
 
 | Cache search | Panels | Runs | Used while younger than |
 | --- | --- | --- | --- |
+| License usage by day | Executive daily ingestion chart and top indexes; also read by the status-by-area and agent caches | hourly at :08 | 65 min |
 | Executive status by area | Executive status by area, overall health | every 5 min | 15 min |
 | Data quality agent findings | Agent work queue, executive agent tile | every 15 min | 30 min |
 | Host 24-hour volume baseline | Host Heartbeat 2-sigma table | every 15 min | 20 min |
@@ -250,6 +314,7 @@ Each cache record carries the app version that wrote it. After an upgrade, panel
 | Data topology map | Data Topology full map | every 30 min | 60 min |
 | Knowledge object usage | Knowledge objects last-used / views | hourly | 2 h 10 min |
 
+- **License usage is read once an hour.** The license cache keeps one row per complete day and index for 15 days. Before, the status-by-area cache rescanned 15 days of `license_usage.log` every 5 minutes, and the Executive page scanned it twice on each load. The status-by-area and agent caches have no live fallback for this one check: until the license cache first runs after install, they skip the daily-ingestion row and finding.
 - **Decisions stay live.** The findings cache holds only the raw issues. APPROVE / DISMISS status, playbooks, and the AI brief are applied when the page reads it, so a decision shows at once.
 - **Heartbeat stays current.** The heartbeat cache holds the 7-day gap statistics; every read adds a 2-hour `tstats` for the newest heartbeat, so a host that went quiet after the cache ran is still flagged.
 - **Knowledge-object usage is incremental.** Each hourly run rescans only yesterday and today of `_internal` web access and scheduler logs and keeps one row per object per day for 92 days. The page uses the cache only once it covers the 7/30/90-day window you picked; until then it runs the live search. Run **Exec Health Cache - Knowledge object usage backfill (90 days)** once by hand after install to load the history right away.
@@ -270,8 +335,8 @@ python3 tools/validate_keys.py
 bash tools/package.sh
 ```
 
-`tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` as the only Python, and no `local/`. Validate Cloud self-service install with AppInspect 4.x:
+`tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` and `bin/healthdash.py` as the only Python, and no `local/` or `tools/`. AppInspect 4.x under Python 3.10 should report 0 failures under both the `cloud` and `private_app` tags. The warnings it still shows are expected: `collections.conf` is present (informational), the two Python files are Python 3 only, the `[outputlookup]` stanza in `commands.conf` overrides a built-in that has no script of its own, and two checks (binary compatibility and symlinks) only run on Linux or through the AppInspect API. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.100.spl --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.102.spl --mode precert --included-tags cloud --included-tags private_app
 ```

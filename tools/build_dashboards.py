@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate Dashboard Studio XML views. Run from the repo root."""
+"""Generate the view XML, savedsearches.conf, the cache collections and
+default/health_queries.json for the HTML pages. Run from the repo root."""
 from __future__ import annotations
 
-import csv
 import json
 import re
 import textwrap
@@ -12,614 +12,6 @@ from xml.sax.saxutils import escape as xml_escape
 
 ROOT = Path(__file__).resolve().parents[1]
 VIEWS = ROOT / "default" / "data" / "ui" / "views"
-
-# Palette follows the reference "mapping" screen: navy canvas, dark bordered cards,
-# blue KPI numbers and links, muted table headers, tinted status pills.
-GREEN = "#3FB950"
-YELLOW = "#E3B341"
-RED = "#F85149"
-BLUE = "#58A6FF"
-MUTED = "#8B949E"
-# Button looks from the reference screen: solid blue (dark label), solid green
-# (white label), and a dark outlined secondary button (light label).
-BTN_BLUE = BLUE
-BTN_GREEN = "#2EA043"
-BTN_SECONDARY = "#1B2438"
-BUTTON_STYLES = {
-    BTN_BLUE: {"ink": "#0B1220", "stroke": None},
-    BTN_GREEN: {"ink": "#FFFFFF", "stroke": None},
-    BTN_SECONDARY: {"ink": "#E6EDF3", "stroke": "#34405A"},
-}
-ACCENT = [BLUE, "#3FB950", "#E3B341", "#F85149", "#A371F7"]
-
-HEALTH_COLORS = [
-    {"value": RED, "to": 0.5},
-    {"value": YELLOW, "from": 0.5, "to": 1.5},
-    {"value": GREEN, "from": 1.5},
-]
-
-# Map the status word itself to that word's color (GREEN is green, RED is red).
-STATUS_COLORS = [
-    {"match": "GREEN", "value": GREEN},
-    {"match": "YELLOW", "value": YELLOW},
-    {"match": "RED", "value": RED},
-    {"match": "N/A", "value": YELLOW},
-    {"match": "LOCAL", "value": GREEN},
-    {"match": "READY", "value": GREEN},
-    {"match": "PROVIDER", "value": GREEN},
-    {"match": "FAILED", "value": RED},
-    {"match": "MISCONFIG", "value": RED},
-    {"match": "WAITING", "value": YELLOW},
-    {"match": "STALLED", "value": RED},
-    {"match": "REPLIED", "value": GREEN},
-    {"match": "IDLE", "value": "#6B6B6B"},
-    {"match": "WAIT", "value": "#6B6B6B"},
-    {"match": "PASS", "value": GREEN},
-    {"match": "TESTING", "value": YELLOW},
-    {"match": "SKIP", "value": "#6B6B6B"},
-    {"match": "FAIL", "value": RED},
-]
-
-# Row colors: 1=red/alert, 2=yellow, 3=green/ok
-ROW_COLORS = [
-    {"from": 0, "to": 1.5, "value": "#2A1519"},
-    {"from": 1.5, "to": 2.5, "value": "#262011"},
-    {"from": 2.5, "to": 4, "value": "#151D2F"},
-]
-
-# Status words render as tinted pills: bright text on a dark tint of the same hue.
-_PILL_WORDS = {
-    "red": ["RED", "ALERT", "HOST DOWN", "DATA SILENT", "HEARTBEAT ONLY", "HIGH", "CLOCK AHEAD", "FAILED", "failed", "FAIL", "MISCONFIG", "STALLED"],
-    "amber": ["YELLOW", "DELAYED", "WARMUP", "WATCH", "N/A", "open", "TESTING", "WAITING", "RECURRING"],
-    "green": ["GREEN", "OK", "approved", "replied", "PASS", "LOCAL", "READY", "PROVIDER", "Approve"],
-    "grey": ["dismissed", "IDLE", "SKIP", "WAIT", "Dismiss"],
-}
-_PILL_INK = {"red": RED, "amber": YELLOW, "green": GREEN, "grey": MUTED}
-_PILL_TINT = {"red": "#3D1418", "amber": "#3A2E0C", "green": "#0F2D1A", "grey": "#222B3A"}
-PILL_TEXT = [{"match": w, "value": _PILL_INK[k]} for k, ws in _PILL_WORDS.items() for w in ws]
-PILL_BG = [{"match": w, "value": _PILL_TINT[k]} for k, ws in _PILL_WORDS.items() for w in ws]
-PILL_COLUMNS = ["severity", "status", "state", "baseline_state", "latency_state", "hec_state", "tile_status", "decision", "recurring", "approve", "dismiss"]
-
-
-def model_dropdown_items() -> list[dict]:
-    """Static Model dropdown entries so Studio always renders a list of names."""
-    prov_labels: dict[str, str] = {}
-    with (ROOT / "lookups" / "dq_agent_ai_providers.csv").open(newline="", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            prov_labels[(row.get("provider") or "").strip()] = (row.get("provider_label") or row.get("provider") or "").strip()
-    items: list[dict] = []
-    seen: set[str] = set()
-    with (ROOT / "lookups" / "dq_agent_ai_models.csv").open(newline="", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            provider = (row.get("provider") or "none").strip()
-            model = (row.get("model") or "none").strip()
-            name = (row.get("model_label") or model).strip()
-            if provider == "none" or model == "none":
-                if "none" not in seen:
-                    seen.add("none")
-                    items.append({"label": "None — local briefing only", "value": "none"})
-                continue
-            key = f"{provider}|{model}"
-            if key in seen:
-                continue
-            seen.add(key)
-            pl = prov_labels.get(provider, provider)
-            items.append({"label": f"{name} ({pl})", "value": model})
-    return items
-
-
-def wrap(label: str, description: str, definition: dict) -> str:
-    body = json.dumps(definition, indent=2)
-    return (
-        f'<dashboard version="2" theme="dark">\n'
-        f"  <label>{xml_escape(label)}</label>\n"
-        f"  <description>{xml_escape(description)}</description>\n"
-        f"  <definition><![CDATA[\n{body}\n]]></definition>\n"
-        f"</dashboard>\n"
-    )
-
-
-def ds(name: str, query: str, earliest: str | None = None, latest: str | None = None, refresh: str | None = "5m") -> dict:
-    options: dict = {"query": query.strip()}
-    if refresh:
-        options["refresh"] = refresh
-        options["refreshType"] = "delay"
-    if earliest is not None or latest is not None:
-        options["queryParameters"] = {
-            "earliest": earliest if earliest is not None else "$global_time.earliest$",
-            "latest": latest if latest is not None else "$global_time.latest$",
-        }
-    return {"type": "ds.search", "name": name, "options": options}
-
-
-def chain(name: str, parent: str, query: str) -> dict:
-    return {
-        "type": "ds.chain",
-        "name": name,
-        "options": {"extend": parent, "query": query.strip()},
-    }
-
-
-def timerange(default: str = "-24h@h,now") -> dict:
-    return {
-        "type": "input.timerange",
-        "title": "Time range",
-        "options": {"token": "global_time", "defaultValue": default},
-    }
-
-
-def defaults() -> dict:
-    return {
-        "dataSources": {
-            "ds.search": {
-                "options": {
-                    "queryParameters": {
-                        "earliest": "$global_time.earliest$",
-                        "latest": "$global_time.latest$",
-                    }
-                }
-            }
-        }
-    }
-
-
-def md(text: str, font: str = "default") -> dict:
-    return {
-        "type": "splunk.markdown",
-        "options": {"markdown": text, "fontSize": font, "backgroundColor": "transparent"},
-    }
-
-
-def decision_button(title: str, ds_id: str, token: str = "tok_action", fill: str | None = None) -> dict:
-    """One-row table so row._click_action.value is a real table drilldown.
-
-    The action lives in a hidden _ field so the label is the only visible column and
-    fills the table; a second visible column forces Studio scrollbars in the pill.
-    Hidden _pressed (0/1) flips the button to its negative: fill with its ink label,
-    then the ink color with a fill-colored label once clicked. Studio has no hover state.
-    """
-    viz = table(title, ds_id, count=1)
-    viz["showLastUpdated"] = False
-    viz["showProgressBar"] = False
-    viz["eventHandlers"] = [
-        {
-            "type": "drilldown.setToken",
-            "options": {
-                "tokens": [{"token": token, "key": "row._click_action.value"}],
-            },
-        }
-    ]
-    viz["options"]["headerVisibility"] = "none"
-    viz["options"]["fontSize"] = "default"
-    viz["options"]["columnFormat"] = {"button_label": {"align": "center"}}
-    if fill:
-        ink = BUTTON_STYLES.get(fill, {}).get("ink", BUTTON_INK)
-        viz["options"]["backgroundColor"] = fill
-        viz["options"]["tableFormat"] = {
-            "rowBackgroundColors": "> table | seriesByName(\"_pressed\") | rangeValue(btnFill)",
-            "rowColors": "> table | seriesByName(\"_pressed\") | rangeValue(btnText)",
-            "headerBackgroundColor": fill,
-            "headerColor": ink,
-            "align": "center",
-        }
-        viz["context"] = {
-            "btnFill": [{"value": fill, "to": 0.5}, {"value": ink, "from": 0.5}],
-            "btnText": [{"value": ink, "to": 0.5}, {"value": fill, "from": 0.5}],
-        }
-    return viz
-
-
-def single_status(title: str, ds_id: str, value_field: str, score_field: str) -> dict:
-    return {
-        "type": "splunk.singlevalue",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": {
-            "majorValue": f"> primary | seriesByName(\"{value_field}\") | lastPoint()",
-            "majorColor": f"> primary | seriesByName(\"{value_field}\") | lastPoint() | matchValue(statusColors)",
-            "backgroundColor": "transparent",
-            "majorFontSize": 36,
-        },
-        "context": {"statusColors": STATUS_COLORS},
-    }
-
-
-def single_number(title: str, ds_id: str, field: str, unit: str = "", spark: str | None = None, precision: int = 1) -> dict:
-    options = {
-        "majorValue": f"> primary | seriesByName(\"{field}\") | lastPoint()",
-        "backgroundColor": "transparent",
-        "shouldUseThousandSeparators": True,
-        "numberPrecision": precision,
-        "majorFontSize": 32,
-        "majorColor": BLUE,
-    }
-    if unit:
-        options["unit"] = unit
-        options["unitPosition"] = "after"
-    if spark:
-        options["sparklineValues"] = f"> primary | seriesByName(\"{spark}\")"
-        options["sparklineDisplay"] = "below"
-        options["showSparklineAreaGraph"] = True
-        options["trendDisplay"] = "percent"
-        options["trendValue"] = "> sparklineValues | delta(-2)"
-    else:
-        options["sparklineDisplay"] = "off"
-        options["trendDisplay"] = "off"
-    return {
-        "type": "splunk.singlevalue",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": options,
-    }
-
-
-def table(title: str, ds_id: str, rank_field: str = "_color_rank", count: int = 20) -> dict:
-    return {
-        "type": "splunk.table",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": {
-            "count": count,
-            "showRowNumbers": False,
-            "showInternalFields": False,
-            "tableFormat": {
-                "rowBackgroundColors": f"> table | seriesByName(\"{rank_field}\") | rangeValue(rowColors)",
-                "headerBackgroundColor": "transparent",
-                "headerColor": MUTED,
-            },
-            "columnFormat": {
-                col: {
-                    "rowColors": f"> table | seriesByName(\"{col}\") | matchValue(pillText)",
-                    "rowBackgroundColors": f"> table | seriesByName(\"{col}\") | matchValue(pillBg)",
-                }
-                for col in PILL_COLUMNS
-            },
-        },
-        "context": {"rowColors": ROW_COLORS, "pillText": PILL_TEXT, "pillBg": PILL_BG},
-        "eventHandlers": [
-            {
-                "type": "drilldown.linkToSearch",
-                "options": {
-                    "type": "auto",
-                    "newTab": True,
-                },
-            }
-        ],
-    }
-
-
-def column_formats(viz: dict, formats: dict) -> None:
-    """Add width and alignment without losing a column's status pill colors."""
-    columns = viz["options"]["columnFormat"]
-    for col, fmt in formats.items():
-        columns[col] = columns.get(col, {}) | fmt
-
-
-def open_dashboard(viz: dict, dashboard: str) -> dict:
-    """Clicking the panel opens another dashboard in this app."""
-    viz["eventHandlers"] = [
-        {
-            "type": "drilldown.linkToDashboard",
-            "options": {"app": "splunk_exec_health", "dashboard": dashboard, "newTab": False},
-        }
-    ]
-    return viz
-
-
-def drill_source(viz: dict, field: str = "data_source") -> dict:
-    """Click a topology row or node to set tok_data_source (does not open Search)."""
-    viz = dict(viz)
-    viz["eventHandlers"] = [
-        {
-            "type": "drilldown.setToken",
-            "options": {
-                "tokens": [{"token": "tok_data_source", "key": f"row.{field}.value"}],
-            },
-        }
-    ]
-    return viz
-
-
-def line(title: str, ds_id: str, y_title: str) -> dict:
-    return {
-        "type": "splunk.line",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": {
-            "seriesColors": ACCENT,
-            "legendDisplay": "right",
-            "yAxisTitleText": y_title,
-            "nullValueDisplay": "connect",
-            "lineWidth": 2,
-            "markerDisplay": "off",
-        },
-    }
-
-
-def area(title: str, ds_id: str, y_title: str) -> dict:
-    return {
-        "type": "splunk.area",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": {
-            "seriesColors": ACCENT,
-            "legendDisplay": "right",
-            "yAxisTitleText": y_title,
-            "areaOpacity": 0.35,
-            "nullValueDisplay": "connect",
-        },
-    }
-
-
-def pie(title: str, ds_id: str) -> dict:
-    return {
-        "type": "splunk.pie",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": {
-            "seriesColors": ACCENT + ["#00CDAF", "#DD9900", "#FF677B", "#009CEB", "#7B56DB"],
-            "legendDisplay": "right",
-            "labelDisplay": "valuesAndPercentage",
-            "showDonutHole": True,
-            "collapseThreshold": 0.03,
-            "collapseLabel": "other",
-        },
-    }
-
-
-def block(item: str, x: int, y: int, w: int, h: int) -> dict:
-    return {"item": item, "type": "block", "position": {"x": x, "y": y, "w": w, "h": h}}
-
-
-def input_block(item: str, x: int, y: int, w: int, h: int) -> dict:
-    return {"item": item, "type": "input", "position": {"x": x, "y": y, "w": w, "h": h}}
-
-
-def linkgraph(title: str, ds_id: str, field_order: list[str]) -> dict:
-    return {
-        "type": "splunk.linkgraph",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": {
-            # Must be a JSON array. A comma-separated string makes Dashboard Studio
-            # throw "f.forEach is not a function" because getField() is an array.
-            "fieldOrder": field_order,
-            "linkColor": BLUE,
-            "nodeHighlightColor": "#A371F7",
-            "nodeWidth": 170,
-            "nodeHeight": 22,
-            "nodeSpacingX": 40,
-            "nodeSpacingY": 12,
-            "resultLimit": 40,
-            "showNodeCounts": True,
-            "showValueCounts": True,
-        },
-    }
-
-
-def sankey(title: str, ds_id: str) -> dict:
-    return {
-        "type": "splunk.sankey",
-        "title": title,
-        "dataSources": {"primary": ds_id},
-        "showLastUpdated": True,
-        "showProgressBar": True,
-        "options": {
-            "colorMode": "categorical",
-            "linkOpacity": 0.6,
-            "seriesColors": ACCENT,
-        },
-    }
-
-
-def grid(structure: list, extra_inputs: list | None = None, include_time: bool = True) -> dict:
-    inputs = (["input_global_trp"] if include_time else []) + (extra_inputs or [])
-    layout: dict = {"type": "grid", "structure": structure}
-    if inputs:
-        layout["globalInputs"] = inputs
-    return layout
-
-
-# ---------------------------------------------------------------------------
-# Dashboard Studio card styling
-#
-# Every view is written as a grid of blocks. studio_cards() turns that grid into a
-# Dashboard Studio absolute layout shaped like the reference screen: a navy canvas,
-# dark KPI cards across the top, and everything else flat and edge to edge, each
-# section opened by a hairline rule and a small muted caption. Panels keep their ids and data.
-# ---------------------------------------------------------------------------
-
-CANVAS = "#151D2F"
-CARD_FILL = "#0C121F"
-CARD_LINE = "#222C41"
-HEADER_FILL = "#0C121F"
-# Tables sit flat on the page like the reference screen: same fill as the canvas.
-TABLE_FILL = CANVAS
-ACCENT_BARS = False
-ACCENT_KPI = BLUE
-ACCENT_TABLE = BLUE
-ACCENT_CHART = BLUE
-ACCENT_GRAPH = BLUE
-CANVAS_W = 1200
-GUTTER = 6
-FLAT_PAD = 12
-CAP_H = 24
-SECTION_TYPES = ("splunk.table", "splunk.line", "splunk.area", "splunk.column", "splunk.pie", "splunk.linkgraph", "splunk.sankey")
-BAR_H = 4
-# Buttons render as a compact rounded pill centered in their grid cell. The table
-# inside shows a single auto-width column; a fixed-width or second column makes
-# Studio add scrollbars that hide the label.
-BUTTON_W = 200
-BUTTON_H = 52
-BUTTON_RX = 6
-BUTTON_PAD_X = 8
-BUTTON_PAD_Y = 4
-BUTTON_INK = "#000000"
-HIDDEN_PREFIXES = ()
-TRANSPARENT_TYPES = (
-    "splunk.table", "splunk.line", "splunk.area", "splunk.column", "splunk.pie", "splunk.linkgraph", "splunk.sankey",
-    "splunk.singlevalue", "splunk.markdown",
-)
-
-
-def _rect(fill: str, stroke: str | None = None, rx: int = 8) -> dict:
-    options: dict = {"fillColor": fill, "rx": rx}
-    if stroke:
-        options["strokeColor"] = stroke
-        options["strokeWidth"] = 1
-    return {"type": "splunk.rectangle", "options": options}
-
-
-def _accent_for(viz: dict) -> str | None:
-    if not ACCENT_BARS:
-        return None
-    vtype = viz.get("type", "")
-    if vtype == "splunk.singlevalue":
-        return ACCENT_KPI
-    if vtype == "splunk.table":
-        return ACCENT_TABLE
-    if vtype in ("splunk.linkgraph", "splunk.sankey"):
-        return ACCENT_GRAPH
-    if vtype in ("splunk.line", "splunk.area", "splunk.column"):
-        return ACCENT_CHART
-    return None
-
-
-def _is_button(viz: dict) -> bool:
-    return viz.get("type") == "splunk.table" and viz.get("options", {}).get("headerVisibility") == "none"
-
-
-def full_width_tables(structure: list, vizzes: dict) -> list:
-    """Give every table its own full-width row.
-
-    Whatever shared a row with a table stretches to fill the row it keeps, and the
-    rows below move down to make room. Buttons stay where they are.
-    """
-    rows: dict[int, list] = {}
-    for block_def in structure:
-        rows.setdefault(block_def["position"]["y"], []).append(block_def)
-    placed: list = []
-    shift = 0
-    for y in sorted(rows):
-        members = sorted(rows[y], key=lambda b: b["position"]["x"])
-        tables = [
-            b for b in members
-            if b.get("type") != "input"
-            and vizzes[b["item"]].get("type") == "splunk.table"
-            and not _is_button(vizzes[b["item"]])
-        ]
-        if not tables or all(b["position"]["w"] >= CANVAS_W for b in tables):
-            for b in members:
-                placed.append(b | {"position": b["position"] | {"y": y + shift}})
-            continue
-        top = y + shift
-        others = [b for b in members if b not in tables]
-        if others:
-            used = sum(b["position"]["w"] for b in others)
-            x = 0
-            for i, b in enumerate(others):
-                w = CANVAS_W - x if i == len(others) - 1 else b["position"]["w"] * CANVAS_W // used
-                placed.append(b | {"position": b["position"] | {"x": x, "y": top, "w": w}})
-                x += w
-            top += max(b["position"]["h"] for b in others)
-        for b in tables:
-            placed.append(b | {"position": b["position"] | {"x": 0, "y": top, "w": CANVAS_W}})
-            top += b["position"]["h"]
-        shift = top - y - max(b["position"]["h"] for b in members)
-    return placed
-
-
-def studio_cards(definition: dict) -> dict:
-    layout = definition.get("layout", {})
-    if layout.get("type") != "grid":
-        return definition
-    vizzes = definition.setdefault("visualizations", {})
-    layout["structure"] = full_width_tables(layout.get("structure", []), vizzes)
-    for viz in vizzes.values():
-        if viz.get("type") in TRANSPARENT_TYPES:
-            viz.setdefault("options", {}).setdefault("backgroundColor", "transparent")
-        if "showLastUpdated" in viz:
-            viz["showLastUpdated"] = False
-
-    structure: list = []
-    bottom = 0
-    n = 0
-    for block_def in layout.get("structure", []):
-        item = block_def["item"]
-        pos = block_def["position"]
-        x, y, w, h = pos["x"], pos["y"], pos["w"], pos["h"]
-        bottom = max(bottom, y + h)
-        if block_def.get("type") == "input":
-            structure.append(block(item, x + GUTTER, y + GUTTER, w - 2 * GUTTER, h - GUTTER) | {"type": "input"})
-            continue
-        viz = vizzes[item]
-        if _is_button(viz):
-            n += 1
-            bw = min(BUTTON_W, w - 2 * GUTTER)
-            bx = x + (w - bw) // 2
-            by = y + (h - BUTTON_H) // 2
-            pill_id = f"pill_{n}"
-            pill_fill = viz["options"].get("backgroundColor", ACCENT_TABLE)
-            vizzes[pill_id] = _rect(pill_fill, BUTTON_STYLES.get(pill_fill, {}).get("stroke"), rx=BUTTON_RX)
-            structure.append(block(pill_id, bx, by, bw, BUTTON_H))
-            structure.append(block(
-                item, bx + BUTTON_PAD_X, by + BUTTON_PAD_Y, bw - 2 * BUTTON_PAD_X, BUTTON_H - 2 * BUTTON_PAD_Y,
-            ))
-            continue
-        if item.startswith(HIDDEN_PREFIXES) or viz.get("hideWhenNoData"):
-            structure.append(block(item, x + GUTTER, y + GUTTER, w - 2 * GUTTER, h - 2 * GUTTER))
-            continue
-        n += 1
-        if viz.get("type") == "splunk.singlevalue":
-            # KPI tiles are the only cards, like the summary tiles in the reference screen.
-            card_id = f"card_{n}"
-            vizzes[card_id] = _rect(CARD_FILL, CARD_LINE)
-            structure.append(block(card_id, x + GUTTER, y + GUTTER, w - 2 * GUTTER, h - 2 * GUTTER))
-            structure.append(block(item, x + 14, y + 14, w - 28, h - 26))
-            continue
-        # Everything else sits flat on the page: a hairline rule, a small muted caption
-        # in place of the panel title, then the table or chart edge to edge.
-        fx, fw = x + FLAT_PAD, w - 2 * FLAT_PAD
-        top = y + GUTTER
-        if viz.get("type") in SECTION_TYPES:
-            rule_id = f"rule_{n}"
-            vizzes[rule_id] = _rect(CARD_LINE, None, rx=0)
-            structure.append(block(rule_id, fx, top, fw, 1))
-            title = viz.pop("title", None)
-            if title:
-                cap_id = f"cap_{n}"
-                vizzes[cap_id] = {
-                    "type": "splunk.markdown",
-                    "options": {"markdown": title, "fontSize": "small", "fontColor": MUTED, "backgroundColor": "transparent"},
-                }
-                structure.append(block(cap_id, fx, top + 4, fw, CAP_H))
-                top += CAP_H + 4
-        structure.append(block(item, fx, top, fw, max(40, y + h - GUTTER - top)))
-
-    new_layout: dict = {
-        "type": "absolute",
-        "options": {"width": CANVAS_W, "height": bottom + GUTTER * 2, "display": "fit-to-width", "backgroundColor": CANVAS},
-        "structure": structure,
-    }
-    if layout.get("globalInputs"):
-        new_layout["globalInputs"] = layout["globalInputs"]
-    definition["layout"] = new_layout
-    return definition
-
 
 # ---------------------------------------------------------------------------
 # Executive Overview
@@ -634,20 +26,44 @@ search `exec_health_health_report`
 | stats min(score) as score, count(eval(score<2)) as unhealthy_hosts by feature
 """.strip()
 
+# License usage changes once a day, but four searches read it: the Executive
+# license chart and top indexes (live per page load), the areas cache (every 5
+# minutes) and the agent findings. The hourly "License usage by day" cache keeps
+# one row per complete day and index for 15 days; all four read that instead of
+# rescanning license_usage.log. The pages fall back to the live search when the
+# cache is stale; the areas and agent caches simply skip the license check until
+# the first license cache run.
+def license_by_day(window: str = "") -> str:
+    return (
+        "search `exec_health_license_usage`" + (f" {window}" if window else "") + "\n"
+        + r"""| bin _time span=1d
+| eval idx=coalesce(idx, "(none)")
+| stats sum(b) as bytes by _time idx
+| rename idx as index
+| table _time, index, bytes"""
+    )
+
+
+# KV Store hands numbers back as strings; tonumber() lets Splunk format _time and
+# compare it the same way as the live search does.
+LICENSE_CACHED_ROWS = r"""| inputlookup exec_health_cache_license
+| eval _time=tonumber(u_time), bytes=tonumber(bytes)
+| table _time, index, bytes"""
+
 # Complete days only (the data source ends at @d): a partial "today" would always
 # look like a large drop against the 7-day average.
-Q_LICENSE_DAILY = r"""
-search `exec_health_license_usage`
-| bin _time span=1d
-| stats sum(b) as bytes by _time
+LICENSE_DAILY_TAIL = r"""
+| stats sum(bytes) as bytes by _time
 | eval daily_GB=bytes/1024/1024/1024
 | streamstats window=7 current=f avg(daily_GB) as ma_7d
 | eval ma_7d=round(ma_7d, 3), daily_GB=round(daily_GB, 3)
 | eval variance_pct=if(ma_7d>0, round(((daily_GB-ma_7d)/ma_7d)*100, 1), 0)
 | eval health_score=case(isnull(ma_7d), 2, daily_GB < ma_7d*(1-`exec_health_drop_red_pct`/100), 0, daily_GB < ma_7d*(1-`exec_health_drop_yellow_pct`/100), 1, 1=1, 2)
 | eval health_label=case(health_score=0, "RED", health_score=1, "YELLOW", 1=1, "GREEN")
-| sort _time
-""".strip()
+| sort _time"""
+
+Q_LICENSE_DAILY = license_by_day() + LICENSE_DAILY_TAIL
+Q_LICENSE_DAILY_CACHED = LICENSE_CACHED_ROWS + LICENSE_DAILY_TAIL
 
 Q_INDEXER_CLUSTER = (
     Q_HEALTH_BY_FEATURE
@@ -716,15 +132,16 @@ def live_by_index(earliest: str, window_sec: int) -> str:
 Q_LIVE_BY_INDEX = live_by_index("-15m", 900)
 Q_INDEXED_BY_INDEX = live_by_index("-4h", 14400)
 
-Q_TOP_INDEXES = r"""
-search `exec_health_license_usage`
-| eval GB=round(b/1024/1024/1024, 3)
-| stats sum(GB) as GB by idx
-| rename idx as index
+TOP_INDEXES_TAIL = r"""
+| where _time>=relative_time(now(), "-7d@d")
+| stats sum(bytes) as bytes by index
+| eval GB=round(bytes/1024/1024/1024, 3)
 | sort 0 -GB
 | head 10
-| table index, GB
-""".strip()
+| table index, GB"""
+
+Q_TOP_INDEXES = license_by_day() + TOP_INDEXES_TAIL
+Q_TOP_INDEXES_CACHED = LICENSE_CACHED_ROWS + TOP_INDEXES_TAIL
 
 Q_INTROSPECTION = r"""
 search index=_introspection sourcetype=splunk_resource_usage component=Hostwide
@@ -1261,6 +678,21 @@ def index_season_findings() -> str:
 """
 
 
+# The SC4S error panels must read raw events, which is costly on index=*. tstats
+# (index metadata only) first finds the index/sourcetype pairs where SC4S or syslog
+# data landed in the same window, and the raw search reads only those. No SC4S data
+# searches a name that matches nothing, so it never falls back to every index.
+# exec_health_sc4s_idx stays the outer bound an admin can narrow further.
+def sc4s_scope(earliest: str = "") -> str:
+    window = f" earliest={earliest} latest=now" if earliest else ""
+    return (
+        "[ | tstats count where index=`exec_health_sc4s_idx` `exec_health_sc4s`" + window
+        + " by index sourcetype | fields index sourcetype"
+        + ' | appendpipe [ | stats count | where count=0 | eval index="__no_sc4s_data__" ]'
+        + " | fields index sourcetype | format ]"
+    )
+
+
 def dq_agent_findings_core() -> str:
     """Diagnose Splunk Health traffic lights vs learned baselines.
 
@@ -1335,9 +767,10 @@ def dq_agent_findings_core() -> str:
     | table issue, severity, entity, evidence, suggested_fix, fix_type, proposed_config, action
 ]
 | append [
-    search `exec_health_license_usage` earliest=-8d@d latest=@d
-    | bin _time span=1d
-    | stats sum(b) as bytes by _time
+    | inputlookup exec_health_cache_license
+    | eval _time=tonumber(u_time), bytes=tonumber(bytes)
+    | where _time>=relative_time(now(), "-8d@d")
+    | stats sum(bytes) as bytes by _time
     | eval daily_GB=bytes/1024/1024/1024
     | streamstats window=7 current=f avg(daily_GB) as ma_7d
     | sort 0 -_time
@@ -1359,7 +792,10 @@ def dq_agent_findings_core() -> str:
     | table issue, severity, entity, evidence, suggested_fix, fix_type, proposed_config, action
 ]
 | append [
-    search index=`exec_health_sc4s_idx` `exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped) earliest=-15m
+    search """
+        + sc4s_scope("-15m")
+        + " "
+        + r"""`exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped) earliest=-15m
     | stats count as sc4s_issues, dc(sourcetype) as sourcetypes by host
     | where sc4s_issues>0
     | eval issue="SC4S / syslog errors in the last 15 minutes", severity="RED", entity=host, evidence="issues="+tostring(sc4s_issues)+", sourcetypes="+tostring(sourcetypes), suggested_fix="Check the collector process, destination port, TLS, and that the destination index exists. Use this app's SC4S view for the time series.", fix_type="runbook_sc4s", proposed_config="none — human repairs the syslog collector", action="Review"
@@ -1449,12 +885,7 @@ search index=_internal sourcetype=splunkd source=*metrics.log group=queue blocke
         ),
         _area_row(Q_LIVE, AREA_FLOW, "if(events>0, 2, 0)", 'events." events indexed in 15m"'),
         _area_row(
-            Q_LICENSE_DAILY.replace(
-                "search `exec_health_license_usage`",
-                "search `exec_health_license_usage` earliest=-15d@d latest=@d",
-                1,
-            )
-            + "\n| tail 1",
+            Q_LICENSE_DAILY_CACHED + "\n| tail 1",
             AREA_FLOW,
             "health_score",
             'daily_GB." GB last complete day, ".variance_pct."% vs 7-day average"',
@@ -1521,110 +952,6 @@ EXEC_AGENT_COUNTS = r"""
 | stats count as open_findings, count(eval(severity="RED")) as red_findings
 | eval health_score=case(red_findings>0, 0, open_findings>0, 1, 1=1, 2)
 """
-
-
-def executive_overview() -> dict:
-    def area_tile(title: str, ds_id: str, dashboard: str) -> dict:
-        return open_dashboard(single_status(f"{title} (click to open)", ds_id, "status", "status"), dashboard)
-
-    def area_ds(name: str, area: str) -> dict:
-        return chain(name, "ds_areas", f'| where area="{area}"\n| table status')
-
-    agent_tile = single_number("Agent findings open (click to open)", "ds_agent", "open_findings", "", None, 0)
-    agent_tile["options"]["majorColor"] = "> primary | seriesByName(\"health_score\") | lastPoint() | rangeValue(healthColors)"
-    agent_tile["context"] = {"healthColors": HEALTH_COLORS}
-    open_dashboard(agent_tile, "data_quality_agent")
-
-    areas_table = table("Status by area, worst first", "ds_areas", count=4)
-    areas_table.pop("eventHandlers", None)
-
-    return {
-        "title": "Splunk IQ",
-        "description": "High-level state of the system, rolled up from every other dashboard in this app.",
-        "inputs": {},
-        "dataSources": {
-            "ds_areas": ds("Status by area", exec_area_rollup(), "-15m", "now"),
-            "ds_overall_health": chain(
-                "Overall health",
-                "ds_areas",
-                """
-| stats min(_score) as overall_score
-| eval overall_status=case(isnull(overall_score), "YELLOW", overall_score>=2, "GREEN", overall_score>=1, "YELLOW", 1=1, "RED")
-""".strip(),
-            ),
-            "ds_area_hosts": area_ds("Hosts & instances status", AREA_HOSTS),
-            "ds_area_flow": area_ds("Data flow status", AREA_FLOW),
-            "ds_area_hec": area_ds("HEC status", AREA_HEC),
-            "ds_area_sc4s": area_ds("SC4S and Edge status", AREA_SC4S),
-            "ds_agent": ds("Open agent findings", Q_DQ_AGENT_FINDINGS + EXEC_AGENT_COUNTS, "-24h", "now"),
-            "ds_license_daily": ds("License GB/day vs 7d MA", Q_LICENSE_DAILY, "-15d@d", "@d", refresh="15m"),
-            "ds_live": ds("Live indexed events 15m", Q_LIVE, "-15m", "now"),
-            "ds_top_indexes": ds("Top indexes by GB (7 days)", Q_TOP_INDEXES, "-7d@d", "@d", refresh="15m"),
-        },
-        "visualizations": {
-            "viz_header": md(
-                "# Splunk IQ\n"
-                "**Overall health** is the worst status across the areas below. Click an area to open its dashboard. "
-                "GREEN = within baseline · YELLOW = watch · RED = action required · N/A = no data for that area."
-            ),
-            "viz_overall": single_status("Overall health", "ds_overall_health", "overall_status", "overall_score"),
-            "viz_gb": single_number("Ingestion (complete days)", "ds_license_daily", "daily_GB", " GB", spark="daily_GB", precision=2),
-            "viz_var": {
-                "type": "splunk.singlevalue",
-                "title": "vs 7-day moving average",
-                "dataSources": {"primary": "ds_license_daily"},
-                "showLastUpdated": True,
-                "showProgressBar": True,
-                "options": {
-                    "majorValue": "> primary | seriesByName(\"variance_pct\") | lastPoint()",
-                    "majorColor": "> primary | seriesByName(\"health_score\") | lastPoint() | rangeValue(healthColors)",
-                    "unit": "%",
-                    "unitPosition": "after",
-                    "sparklineDisplay": "off",
-                    "trendDisplay": "off",
-                    "numberPrecision": 1,
-                    "majorFontSize": 32,
-                },
-                "context": {"healthColors": HEALTH_COLORS},
-            },
-            "viz_live": single_number("Indexed events (15m)", "ds_live", "events", "", spark=None, precision=0),
-            "viz_area_hosts": area_tile(AREA_HOSTS, "ds_area_hosts", "host_heartbeat"),
-            "viz_area_flow": area_tile(AREA_FLOW, "ds_area_flow", "data_topology"),
-            "viz_area_hec": area_tile(AREA_HEC, "ds_area_hec", "hec_performance"),
-            "viz_area_sc4s": area_tile(AREA_SC4S, "ds_area_sc4s", "sc4s_edge"),
-            "viz_agent": agent_tile,
-            "viz_areas": areas_table,
-            "viz_ingest_chart": line("Daily ingestion vs 7-day moving average", "ds_license_daily", "GB / day"),
-            "viz_top_indexes": pie("Top indexes by license usage (GB, last 7 days)", "ds_top_indexes"),
-            "viz_footer": md(
-                "Every status comes from the same searches as the dashboard it opens. "
-                "Agent findings are not counted in Overall health: they are built from these same signals, "
-                "and dismissing a finding should not turn the system green. "
-                "Ingestion latency is on **Host Heartbeat** only, because it needs a raw event search. "
-                "Tune `exec_health_*` macros in Settings > Advanced search > Search macros. "
-                "Saved alerts ship **disabled**; enable them after configuring email in Splunk (do not put webhook URLs or passwords in this app)."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 90),
-                block("viz_overall", 0, 90, 300, 180),
-                block("viz_gb", 300, 90, 300, 180),
-                block("viz_var", 600, 90, 300, 180),
-                block("viz_live", 900, 90, 300, 180),
-                block("viz_area_hosts", 0, 270, 240, 160),
-                block("viz_area_flow", 240, 270, 240, 160),
-                block("viz_area_hec", 480, 270, 240, 160),
-                block("viz_area_sc4s", 720, 270, 240, 160),
-                block("viz_agent", 960, 270, 240, 160),
-                block("viz_areas", 0, 430, 1200, 280),
-                block("viz_ingest_chart", 0, 710, 700, 300),
-                block("viz_top_indexes", 700, 710, 500, 300),
-                block("viz_footer", 0, 1010, 1200, 110),
-            ],
-            include_time=False,
-        ),
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -1711,107 +1038,6 @@ BASELINE_VIEW = r"""
 """
 
 Q_BASELINE_ALL = host_baseline_core("host=$host_filter$") + BASELINE_VIEW
-
-Q_HOST_LIST = r"""
-| tstats count where index=`exec_health_idx` by host
-| rename host as label
-| eval value=label
-| table label, value
-| sort label
-""".strip()
-
-
-def host_heartbeat() -> dict:
-    return {
-        "title": "Host Heartbeat & Instance Health",
-        "description": "Fleet liveness right now: last indexed data vs _internal heartbeat, ingestion latency, 2-sigma volume per host, plus splunkd health, CPU/memory, and blocked queues.",
-        "defaults": defaults(),
-        "inputs": {
-            "input_global_trp": timerange("-24h@h,now"),
-            "input_host": {
-                "type": "input.dropdown",
-                "title": "Host",
-                "options": {
-                    "token": "host_filter",
-                    "defaultValue": "*",
-                    "items": "> frame(label, value) | prepend(prependItems)",
-                },
-                "dataSources": {"primary": "ds_host_list"},
-                "context": {"prependItems": [{"label": "All hosts", "value": "*"}]},
-            },
-        },
-        "dataSources": {
-            "ds_host_list": ds("Host picker", Q_HOST_LIST, "-24h", "now", refresh="15m"),
-            "ds_phone_home": ds("Last data vs heartbeat", Q_PHONE_HOME),
-            "ds_state_counts": ds("Host state counts", Q_STATE_COUNTS),
-            "ds_state_ok": chain(
-                "Hosts OK",
-                "ds_state_counts",
-                '| append [| makeresults | eval state="OK", hosts=0] | where state="OK" | stats max(hosts) as hosts',
-            ),
-            "ds_state_delayed": chain(
-                "Hosts delayed",
-                "ds_state_counts",
-                '| append [| makeresults | eval state="DELAYED", hosts=0] | where state="DELAYED" | stats max(hosts) as hosts',
-            ),
-            "ds_state_silent": chain(
-                "Hosts data silent",
-                "ds_state_counts",
-                '| eval keep=if(state="DATA SILENT" OR state="HEARTBEAT ONLY", 1, 0) | stats sum(eval(if(keep=1, hosts, 0))) as hosts | eval hosts=coalesce(hosts, 0)',
-            ),
-            "ds_state_down": chain(
-                "Hosts down",
-                "ds_state_counts",
-                '| append [| makeresults | eval state="HOST DOWN", hosts=0] | where state="HOST DOWN" | stats max(hosts) as hosts',
-            ),
-            "ds_latency": ds("Ingestion latency (last 15m)", Q_LATENCY, "-15m@m", "now"),
-            "ds_baseline": ds("24h streamstats baseline", Q_BASELINE_ALL, "-25h@m", "@m"),
-            "ds_features": ds("Splunkd health report by feature", Q_HEALTH_FEATURES, "-15m", "now"),
-            "ds_introspection": ds("Hostwide introspection", Q_INTROSPECTION),
-            "ds_ingest_actions": ds("Blocked ingestion queues", Q_INGEST_ACTIONS),
-        },
-        "visualizations": {
-            "viz_header": md(
-                "# Server phone-home vs data\n"
-                "A host can still write `_internal` heartbeats while **indexed data** has stopped. "
-                "Baseline alerts fire when the latest 15-minute volume is **2 standard deviations** below that host's 24-hour `streamstats` mean."
-            ),
-            "viz_ok": single_number("OK", "ds_state_ok", "hosts", "", None, 0),
-            "viz_delayed": single_number("Delayed (>15m)", "ds_state_delayed", "hosts", "", None, 0),
-            "viz_silent": single_number("Data silent / heartbeat only", "ds_state_silent", "hosts", "", None, 0),
-            "viz_down": single_number("Host down", "ds_state_down", "hosts", "", None, 0),
-            "viz_table": table("Last data received vs last internal heartbeat", "ds_phone_home", count=30),
-            "viz_latency": table("Ingestion latency: index time minus event time, last 15 minutes (seconds)", "ds_latency", count=30),
-            "viz_baseline": table("Current volume vs 24-hour baseline, all hosts (streamstats window=96 @ 15m)", "ds_baseline", count=30),
-            "viz_features": table("Splunkd health report by feature (last 15 minutes)", "ds_features", count=15),
-            "viz_intro": table("Instance CPU and memory (_introspection)", "ds_introspection", count=15),
-            "viz_ingest": line("Blocked ingestion queues (metrics.log blocked=true)", "ds_ingest_actions", "blocked reports / 5m"),
-            "viz_footer": md(
-                "`tstats latest(_time)` is the source of truth for last data / last heartbeat. "
-                "This page is the **fleet-wide, right-now** view. For one source's history "
-                "(first/last event, 24-hour trend, drop/burst buckets) and how it reaches Splunk, open **Data Topology** and click a source. "
-                "**Latency** is `_indextime - _time` over the last 15 minutes (fixed window; the time picker does not change it): DELAYED above `exec_health_latency_sec`, HIGH above 3x that, CLOCK AHEAD when events are stamped more than 5 minutes in the future. "
-                "Override `exec_health_silence_sec` (default 3600), `exec_health_latency_sec` (default 300) and `exec_health_sigma` (default 2) as needed."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 90),
-                block("viz_ok", 0, 90, 300, 150),
-                block("viz_delayed", 300, 90, 300, 150),
-                block("viz_silent", 600, 90, 300, 150),
-                block("viz_down", 900, 90, 300, 150),
-                block("viz_table", 0, 240, 1200, 340),
-                block("viz_latency", 0, 580, 1200, 320),
-                block("viz_baseline", 0, 900, 1200, 360),
-                block("viz_features", 0, 1260, 600, 320),
-                block("viz_intro", 600, 1260, 600, 320),
-                block("viz_ingest", 0, 1580, 1200, 260),
-                block("viz_footer", 0, 1840, 1200, 110),
-            ],
-            extra_inputs=["input_host"],
-        ),
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -1998,60 +1224,6 @@ Q_HEC_FLOW = (Q_HEC_PARSE + r"""
 """).strip()
 
 
-def hec_performance() -> dict:
-    return {
-        "title": "HEC Token Performance",
-        "description": "HTTP Event Collector throughput per token with 1-hour rolling-window silence detection.",
-        "defaults": defaults(),
-        "inputs": {"input_global_trp": timerange("-4h@h,now")},
-        "dataSources": {
-            "ds_hec_time": ds("HEC events by token", Q_HEC_TIMECHART),
-            "ds_hec_state": ds("HEC token state", Q_HEC_STATE, "-2h@m", "-1m@m"),
-            "ds_hec_totals": ds("HEC totals", Q_HEC_TOTALS, "-1h", "now"),
-            "ds_hec_handler": ds("HttpInputDataHandler by token", Q_HEC_HANDLER),
-            "ds_hec_errors": ds("HttpInputDataHandler issues", Q_HEC_ERRORS),
-            "ds_hec_alert_count": chain(
-                "HEC alert count",
-                "ds_hec_state",
-                '| where hec_state="ALERT" | stats count as alerts',
-            ),
-        },
-        "visualizations": {
-            "viz_header": md(
-                "# HEC token performance\n"
-                "Throughput comes from the per-token HEC metrics in `_introspection` (`http_event_collector_metrics`, field `data.token_name`). "
-                "A token whose previous hour averaged **100+ events/sec** (macro `exec_health_hec_baseline_eps`) and has sent **nothing for the last 5 complete minutes** is **ALERT**. "
-                "Map token input names to friendly names in `lookups/hec_token_map.csv` — never put HEC token secrets in that file."
-            ),
-            "viz_tokens": single_number("Active tokens (1h)", "ds_hec_totals", "tokens", "", None, 0),
-            "viz_eps": single_number("HEC events / sec (1h)", "ds_hec_totals", "events_per_sec", "", None, 1),
-            "viz_gb": single_number("HEC volume (1h)", "ds_hec_totals", "gb", " GB", None, 3),
-            "viz_alerts": single_number("Tokens in ALERT", "ds_hec_alert_count", "alerts", "", None, 0),
-            "viz_time": area("HEC events by token", "ds_hec_time", "events / 5m"),
-            "viz_state": table("Token: last 5 minutes vs previous hour", "ds_hec_state", count=25),
-            "viz_errors": line("HttpInputDataHandler errors / warnings", "ds_hec_errors", "issues"),
-            "viz_handler": table("Failed HEC requests by token (HttpInputDataHandler)", "ds_hec_handler", count=20),
-            "viz_footer": md(
-                "Populate `hec_token_map.csv` with `token,token_name,owner`, where `token` is the HEC input name exactly as it appears in `data.token_name`. Never store the HEC token **value** (the secret) in the lookup."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 110),
-                block("viz_tokens", 0, 110, 300, 150),
-                block("viz_eps", 300, 110, 300, 150),
-                block("viz_gb", 600, 110, 300, 150),
-                block("viz_alerts", 900, 110, 300, 150),
-                block("viz_time", 0, 260, 1200, 300),
-                block("viz_state", 0, 560, 1200, 320),
-                block("viz_errors", 0, 880, 600, 280),
-                block("viz_handler", 600, 880, 600, 280),
-                block("viz_footer", 0, 1160, 1200, 90),
-            ]
-        ),
-    }
-
-
 # ---------------------------------------------------------------------------
 # SC4S + Edge / Ingest Processor
 # ---------------------------------------------------------------------------
@@ -2068,17 +1240,11 @@ Q_SC4S_HOSTS = r"""
 | eval _color_rank=3
 """.strip()
 
-Q_SC4S_ERRORS = r"""
-search index=`exec_health_sc4s_idx` `exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped)
+Q_SC4S_ERRORS = ("search " + sc4s_scope() + r""" `exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped)
 | stats count as issues by host, sourcetype
 | eval _color_rank=if(issues>0, 1, 3)
 | sort 0 -issues
-""".strip()
-
-Q_SC4S_ERR_TIME = r"""
-search index=`exec_health_sc4s_idx` `exec_health_sc4s` (error OR warn OR fail OR "connection refused")
-| timechart span=5m count as sc4s_issues
-""".strip()
+""").strip()
 
 Q_EDGE_THROUGHPUT = r"""
 | mstats rate_sum(processor_events_in_total) as events_in_eps, rate_sum(processor_events_out_total) as events_out_eps, rate_sum(processor_bytes_in_total) as bytes_in_eps, rate_sum(processor_bytes_out_total) as bytes_out_eps where `exec_health_edge_mstats` by host span=5m
@@ -2123,201 +1289,6 @@ Q_INGEST_ACTIONS = r"""
 search index=_internal sourcetype=splunkd source=*metrics.log group=queue blocked=true
 | timechart span=5m limit=10 count as blocked_reports by name
 """.strip()
-
-
-def sc4s_edge() -> dict:
-    return {
-        "title": "SC4S Syslog & Edge/Ingest Processors",
-        "description": "Syslog/SC4S source volume plus Edge Processor in-flight vs indexed volume and filter efficiency.",
-        "defaults": defaults(),
-        "inputs": {"input_global_trp": timerange("-4h@h,now")},
-        "dataSources": {
-            "ds_sc4s_time": ds("SC4S / syslog over time", Q_SC4S_TIME),
-            "ds_sc4s_hosts": ds("Events per syslog source", Q_SC4S_HOSTS),
-            "ds_sc4s_errors": ds("SC4S container issues", Q_SC4S_ERRORS),
-            "ds_sc4s_err_time": ds("SC4S issues over time", Q_SC4S_ERR_TIME),
-            "ds_edge_summary": ds("Edge Processor summary", Q_EDGE_SUMMARY),
-            "ds_edge_tp": ds("Edge throughput by host", Q_EDGE_THROUGHPUT),
-            "ds_edge_queue": ds("Edge queues and export errors", Q_EDGE_QUEUE),
-            "ds_edge_logs": ds("Edge / ingest processor logs", Q_EDGE_LOGS),
-            "ds_indexed": ds("Indexed events reaching indexers", Q_INDEXED_COMPARE),
-        },
-        "visualizations": {
-            "viz_header": md(
-                "# SC4S and Edge / Ingest Processors\n"
-                "Left side watches **syslog/SC4S** volume per source host (load-balancer hang = flatline). "
-                "Right side compares **Edge Processor in vs out** (`mstats rate_sum` on `_metrics`) with **events reaching indexers**."
-            ),
-            "viz_ep_in": single_number("Edge events in / sec", "ds_edge_summary", "events_in_eps", "", None, 2),
-            "viz_ep_out": single_number("Edge events out / sec", "ds_edge_summary", "events_out_eps", "", None, 2),
-            "viz_filter": single_number("Filter efficiency", "ds_edge_summary", "filter_efficiency_pct", " %", None, 1),
-            "viz_mbps": single_number("Edge bytes in", "ds_edge_summary", "bytes_in_mbps", " MB/s", None, 3),
-            "viz_sc4s_time": area("SC4S / syslog events by sourcetype", "ds_sc4s_time", "events / 5m"),
-            "viz_indexed": line("Events reaching indexers (tstats)", "ds_indexed", "indexed events / 5m"),
-            "viz_sc4s_hosts": table("Events per source (host)", "ds_sc4s_hosts", count=20),
-            "viz_sc4s_err_time": line("SC4S error / warn rate", "ds_sc4s_err_time", "issues"),
-            "viz_sc4s_errors": table("SC4S container / syslog issues", "ds_sc4s_errors", count=15),
-            "viz_edge_tp": table("Edge Processor in vs out (filter efficiency)", "ds_edge_tp", count=15),
-            "viz_edge_queue": table("Edge queue fill and export errors", "ds_edge_queue", count=15),
-            "viz_edge_logs": table("Edge / Ingest Processor _internal logs", "ds_edge_logs", count=15),
-            "viz_footer": md(
-                "Edge metrics come from the `_metrics` index (`processor_events_in_total` and related counters, macro `exec_health_edge_mstats`); grant the viewing role access to `_metrics` on Splunk Cloud. "
-                "If those panels are empty or error, Edge Processor is not writing metrics to this stack — use `_internal` logs instead. "
-                "**Filter efficiency** = `(events_in - events_out) / events_in`. High values mean pipelines are dropping or routing away from indexers. "
-                "SC4S error scans use macro `exec_health_sc4s_idx` (default `*`). Narrow it on Cloud to avoid expensive `index=*` event searches."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 100),
-                block("viz_ep_in", 0, 100, 300, 150),
-                block("viz_ep_out", 300, 100, 300, 150),
-                block("viz_filter", 600, 100, 300, 150),
-                block("viz_mbps", 900, 100, 300, 150),
-                block("viz_sc4s_time", 0, 250, 600, 280),
-                block("viz_indexed", 600, 250, 600, 280),
-                block("viz_sc4s_hosts", 0, 530, 600, 300),
-                block("viz_edge_tp", 600, 530, 600, 300),
-                block("viz_sc4s_err_time", 0, 830, 600, 250),
-                block("viz_sc4s_errors", 600, 830, 600, 250),
-                block("viz_edge_queue", 0, 1080, 600, 280),
-                block("viz_edge_logs", 600, 1080, 600, 280),
-                block("viz_footer", 0, 1360, 1200, 120),
-            ]
-        ),
-    }
-
-
-def data_topology() -> dict:
-    return {
-        "title": "Data Topology",
-        "description": "Click a data source for latest event, volume, trend, and drop/burst outliers.",
-        "defaults": defaults(),
-        "inputs": {
-            "input_global_trp": timerange("-4h@h,now"),
-            "input_source": {
-                "type": "input.text",
-                "title": "Selected data source (set by clicking data_source)",
-                "options": {"token": "tok_data_source", "defaultValue": "none"},
-            },
-        },
-        "dataSources": {
-            "ds_topo_paths": ds("Indexed source → ingest → index", Q_TOPO_PATHS),
-            "ds_topo_sankey": chain(
-                "Indexed flow sankey",
-                "ds_topo_paths",
-                """
-| eval source=data_source, target=ingest_path, value=events
-| appendpipe [
-    eval source=ingest_path, target=splunk_index, value=events
-    | fields source, target, value
-]
-| stats sum(value) as value by source, target
-| eval value=tonumber(value)
-| where value>0 AND isnotnull(source) AND isnotnull(target)
-| table source, target, value
-""".strip(),
-            ),
-            "ds_topo_counts": chain(
-                "Topology counts",
-                "ds_topo_paths",
-                "| stats dc(data_source) as sources, dc(ingest_path) as ingest_paths, dc(splunk_index) as indexes, sum(events) as events",
-            ),
-            "ds_topo_src_stats": ds("Selected source latest and totals", Q_TOPO_SRC_STATS),
-            "ds_topo_src_trend": ds("Selected source 24h trend", Q_TOPO_SRC_TREND, "-25h@m", "@m"),
-            "ds_topo_src_outliers": ds("Selected source drop/burst outliers", Q_TOPO_SRC_OUTLIERS, "-25h@m", "@m"),
-            "ds_tcpin": ds("Forwarder → indexer connections", Q_TCPIN_PATHS),
-            "ds_tcpin_sankey": chain(
-                "Forwarder flow sankey",
-                "ds_tcpin",
-                """
-| eval source=data_source, target=receiver, value=kb
-| where isnotnull(source) AND isnotnull(target) AND value>0
-| stats sum(value) as value by source, target
-| fields source, target, value
-""".strip(),
-            ),
-            "ds_tcpin_counts": chain(
-                "Forwarder connection counts",
-                "ds_tcpin",
-                "| stats dc(data_source) as forwarders, dc(receiver) as receivers, sum(kb) as kb",
-            ),
-            "ds_topo_link": chain(
-                "Indexed topology nodes only",
-                "ds_topo_paths",
-                "| table data_source, ingest_path, splunk_index",
-            ),
-        },
-        "visualizations": {
-            "viz_header": md(
-                "# Data topology\n"
-                "How servers and data sources reach Splunk: **data source → ingest path → index**, "
-                "plus **forwarder → indexer** from `_internal` `tcpin_connections`. "
-                "**Click a data_source** in the flow diagram or the forwarder table for latest event, totals, "
-                "24-hour trend, and sudden drops or bursts. Search does not open."
-            ),
-            "viz_sources": single_number("Data sources", "ds_topo_counts", "sources", "", None, 0),
-            "viz_paths": single_number("Ingest paths", "ds_topo_counts", "ingest_paths", "", None, 0),
-            "viz_indexes": single_number("Destination indexes", "ds_topo_counts", "indexes", "", None, 0),
-            "viz_fwds": single_number("Forwarders (tcpin)", "ds_tcpin_counts", "forwarders", "", None, 0),
-            "viz_link": drill_source(
-                linkgraph(
-                    "Top source → path → index flows — click data_source",
-                    "ds_topo_link",
-                    ["data_source", "ingest_path", "splunk_index"],
-                )
-            ),
-            "viz_sankey": sankey("Volume flow (events) through ingest paths", "ds_topo_sankey"),
-            "viz_src_header": md(
-                "## Selected data source\n"
-                "Click a **data_source** above. First/latest event and totals follow the time picker; "
-                "whether the host is alive right now is on **Host Heartbeat**. "
-                "Trend and outliers use the last **24 hours** at 15-minute buckets vs that source's "
-                "`streamstats` mean ± `exec_health_sigma` (default 2). "
-                "**DROP** = sudden traffic loss. **BURST** = sudden spike. Empty panels mean nothing is selected yet."
-            ),
-            "viz_src_stats": table("First event, latest event, and totals", "ds_topo_src_stats", count=1),
-            "viz_src_trend": line("Event trend vs 24-hour mean and 2σ bounds", "ds_topo_src_trend", "events / 15m"),
-            "viz_src_outliers": table("Sudden drops and traffic bursts (2σ)", "ds_topo_src_outliers", count=20),
-            "viz_tcpin_sankey": sankey("Forwarder → indexer volume (KB)", "ds_tcpin_sankey"),
-            "viz_tcpin_table": drill_source(table("Forwarder connections (metrics.log tcpin) — click data_source", "ds_tcpin", count=15)),
-            "viz_footer": md(
-                "Ingest path: **Windows UF** / **Linux UF** / **HF** from `tcpin_connections` `fwdType` plus Windows vs Linux sourcetype. "
-                "**Other** uses **TCP:port** or **UDP:port** from `source` (for example `udp:514`) or from `_internal` `udpin_connections` / raw TCP. "
-                "HEC, SC4S, and Edge stay as their own paths; per-token detail is on **HEC Token Performance**. Source drill-down is `tstats` by `host`. "
-                "Narrow `exec_health_idx` if the source list is too large."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 90),
-                block("viz_sources", 0, 90, 300, 140),
-                block("viz_paths", 300, 90, 300, 140),
-                block("viz_indexes", 600, 90, 300, 140),
-                block("viz_fwds", 900, 90, 300, 140),
-                block("viz_link", 0, 230, 1200, 420),
-                block("viz_sankey", 0, 650, 1200, 320),
-                block("viz_src_header", 0, 970, 1200, 90),
-                block("viz_src_stats", 0, 1060, 1200, 150),
-                block("viz_src_trend", 0, 1210, 1200, 280),
-                block("viz_src_outliers", 0, 1490, 1200, 260),
-                block("viz_tcpin_sankey", 0, 1750, 1200, 300),
-                block("viz_tcpin_table", 0, 2050, 1200, 280),
-                block("viz_footer", 0, 2330, 1200, 110),
-            ],
-        ),
-    }
-
-
-Q_DQ_AGENT_STATUS = r"""
-| eval _gate="$tok_cell$|$tok_row_status$"
-""".rstrip() + DECISION_STATUS + DECISION_NOW + r"""
-| where status="open"
-| stats count as issues, count(eval(severity="RED")) as red_issues
-| eval agent_status=case(red_issues>0, "RED", issues>0, "YELLOW", 1=1, "GREEN")
-| appendpipe [ stats count | where count=0 | eval issues=0, agent_status="GREEN" ]
-"""
-
 
 
 # Only writes when APPROVE/DISMISS is chosen. Empty results skip appendpipe, so
@@ -2381,20 +1352,6 @@ Q_DQ_QUEUE_VIEW = r"""
 | table severity, issue, entity, fix, recurring, confidence, status, approve, dismiss, likely_cause, suggested_fix, where_to_act, evidence, playbook_name, fix_type, agent_status, issues, _finding_id, _ai_brief, _ai_auto, _color_rank
 """
 
-Q_DQ_PICKER = r"""
-| eval label=severity." · ".issue." — ".entity
-| eval value=finding_id
-| table label, value
-"""
-
-Q_DQ_SUGGESTION = r"""
-| where finding_id="$tok_finding_id$" AND "$tok_finding_id$"!="none" AND finding_id!=""
-| eval _gate="$tok_cell$|$tok_row_status$"
-""".rstrip() + DECISION_STATUS + DECISION_NOW + r"""
-| eval _color_rank=case(status!="open", 3, severity="RED", 1, severity="YELLOW", 2, 1=1, 3)
-| eval where_to_act=coalesce(splunk_web_path, "Open the matching dashboard in this app")
-| table severity, issue, entity, likely_cause, suggested_fix, where_to_act, evidence, confidence, playbook_name, status, _color_rank
-"""
 
 # The HTML page's sample: a lookup read only. The page already has the row's
 # fix_type and entity, so it does not rerun the findings search.
@@ -2417,28 +1374,6 @@ Q_DQ_SAMPLE_LOOKUP = r"""
 | eval _color_rank=3
 """
 
-# One table row per line so the sample reads top to bottom. Samples are templates that
-# a human adapts; nothing here writes config. The entity comes from event data, so it
-# is reduced to safe characters before it goes into a template.
-Q_DQ_CONFIG_SAMPLE = r"""
-| where finding_id="$tok_finding_id$" AND "$tok_finding_id$"!="none"
-| lookup dq_agent_config_samples fix_type OUTPUT conf_file, where_it_goes, cloud_note, sample, check_command, check_search
-| where isnotnull(sample)
-| eval safe_entity=replace(entity, "[^A-Za-z0-9._:/ -]", "_")
-| eval rows="File|".conf_file."@@Goes in|".where_it_goes."@@Splunk Cloud|".cloud_note."@@Sample|".replace(sample, "@@", "@@Sample|")."@@Check on the host|".check_command."@@Check in Splunk|".check_search
-| eval rows=split(replace(rows, "\{\{entity\}\}", safe_entity), "@@")
-| mvexpand rows
-| rex field=rows "^(?<part>[^|]*)\|(?<text>.*)"
-| where text!="none"
-| table part, text
-| appendpipe [
-    | stats count
-    | where count=0
-    | eval part="Sample", text="Select a row in the work queue to see a sample config for that problem."
-    | fields - count
-]
-| eval _color_rank=3
-"""
 
 # AI provider SPL shared by every search that reads the saved config or calls derekaiping.
 # The saved KV row wins; until the UI saves one, the exec_health_ai_* macros apply.
@@ -2515,15 +1450,6 @@ Q_DQ_AI_CFG_ROW = (r"""
 | eval inbox_sourcetype=coalesce(inbox_sourcetype, "derek_health_ai_unconfigured")
 """).strip()
 
-Q_DQ_AI_STATUS = Q_DQ_AI_CFG_ROW + r"""
-| lookup dq_agent_ai_providers provider OUTPUT provider_label, default_endpoint, notes
-| eval endpoint=if(endpoint="none" OR endpoint="", coalesce(default_endpoint, "none"), endpoint)
-""" + AI_SETUP_FLAGS + "\n" + AI_SETUP_STATE + r"""
-| eval status_color=ai_status
-| eval _color_rank=case(ai_status="FAILED", 1, ai_status="READY", 3, 1=1, 3)
-| table setup_reason, ai_status, status_color, mode, provider, provider_label, model, key_state, endpoint, inbox_index, inbox_sourcetype, notes, _color_rank
-"""
-
 
 # Writes a pending ASK row only after the ASK tile is clicked. Page load is a no-op.
 # Each reply is also appended to dq_agent_ai_suggestions (KV Store), which keeps every
@@ -2586,13 +1512,6 @@ Q_DQ_AI_TICKET = r"""
 | table ticket, ticket_error
 """
 
-Q_DQ_AI_LIST_BUTTON = r"""
-| makeresults
-| eval _pressed=if("$tok_ai_list$"="show", 1, 0)
-| eval button_label=if(_pressed=1, "HIDE AI SUGGESTIONS", "LIST AI SUGGESTIONS")
-| eval _click_action=if(_pressed=1, "hide", "show")
-| table button_label, _click_action, _pressed
-"""
 
 # Returns nothing until LIST is clicked, so the panel stays hidden.
 Q_DQ_AI_LIST = r"""
@@ -2612,14 +1531,6 @@ Q_DQ_AI_LIST = r"""
 | where "$tok_ai_list$"="show"
 """
 
-Q_DQ_AI_SAVE_BUTTON = r"""
-| makeresults
-| eval p=replace(lower("$tok_cfg_provider$"), "[^a-z]", ""), m=replace("$tok_cfg_model$", "[^A-Za-z0-9._-]", ""), k=len(replace("$tok_cfg_key$", "[^A-Za-z0-9._/=+-]", ""))
-| eval _click_action="save|".p."|".m."|".tostring(k)
-| eval _pressed=if("$tok_cfg_save$"=_click_action, 1, 0)
-| eval button_label=if(_pressed=1, "SAVED", "SAVE")
-| table button_label, _click_action, _pressed
-"""
 
 Q_DQ_AI_MODELS = r"""
 | inputlookup dq_agent_ai_models
@@ -2736,52 +1647,6 @@ Q_DQ_AI_CONN_TEST = Q_DQ_AI_CFG_ROW + r"""
 | table setup_reason, ai_status, conn_status, conn_reason, tile_status, status_color, mode, provider, provider_label, model, key_state, endpoint, inbox_index, inbox_sourcetype, notes, _color_rank
 """
 
-Q_DQ_AI_QUEUE = r"""
-| inputlookup dq_agent_ai_requests
-| where NOT (finding_id="placeholder" AND status="none")
-| eval _color_rank=case(status="pending", 2, 1=1, 3)
-| table requested_at, finding_id, entity, issue, provider, model, status, actor, note, _color_rank
-| sort 0 -requested_at
-"""
-
-Q_DQ_AI_ASK_STATUS = r"""
-| makeresults
-| eval finding_id="$tok_finding_id$", ask="$tok_ai_ask$", stanza="default"
-| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, api_key, endpoint, updated_at
-| eval _updated=coalesce(tostring(updated_at), "0")
-| eval used_ui=if(_updated="0" OR _updated="", 0, 1)
-| eval mode=if(used_ui=0, "`exec_health_ai_mode`", coalesce(mode, "off"))
-| eval provider=if(used_ui=0, "`exec_health_ai_provider`", coalesce(provider, "none"))
-| eval model=if(used_ui=0, "`exec_health_ai_model`", coalesce(model, "none"))
-""" + AI_KEY_OK + r"""
-| eval picked=if(finding_id!="none" AND finding_id!="" AND finding_id!="placeholder", 1, 0)
-| eval configured=if(mode="provider" AND provider!="none" AND provider!="" AND key_ok=1 AND isnotnull(model) AND model!="none" AND model!="", 1, 0)
-| lookup dq_agent_ai_requests finding_id OUTPUT status AS req_status, requested_at, provider AS req_provider, note AS req_note
-| eval wait_sec=now()-strptime(coalesce(tostring(requested_at), ""), "%Y-%m-%d %H:%M:%S")
-| eval wait_min=if(isnotnull(wait_sec), round(wait_sec/60, 0), null())
-| eval ask_state=case(
-    picked=0, "IDLE",
-    mode!="provider", "IDLE",
-    match(ask, "^(ask|retry)") AND configured=0, "FAILED",
-    req_status="failed" OR req_status="error", "FAILED",
-    req_status="done" OR req_status="replied", "REPLIED",
-    req_status="pending" AND wait_min>=15, "STALLED",
-    req_status="pending", "WAITING",
-    match(ask, "^(ask|retry)") AND configured=1 AND (isnull(req_status) OR req_status="" OR req_status="none"), "WAITING",
-    1=1, "IDLE")
-| eval ask_message=case(
-    ask_state="IDLE" AND picked=0, "Select a row in the work queue. The AI suggested fix fills in automatically.",
-    ask_state="IDLE" AND mode!="provider", "AI provider is off, so the playbook fix above is the suggestion. Open AI provider setup and SAVE a provider to get an AI suggested fix automatically.",
-    ask_state="IDLE", "No AI request yet for this suggestion.",
-    ask_state="FAILED" AND configured=0, "ASK failed: AI provider is not ready. Open AI provider setup and SAVE provider, model, and key.",
-    ask_state="FAILED", "ASK failed: ".coalesce(req_note, "the provider returned an error."),
-    ask_state="WAITING", "Asking ".coalesce(req_provider, provider, "the provider")+" for a suggested fix...",
-    ask_state="STALLED", "Still waiting after ".tostring(wait_min)." minutes. Click the Fix cell in the row to ask again.",
-    ask_state="REPLIED", "Provider replied. See the replies table below.",
-    1=1, "ASK status unknown.")
-| eval _color_rank=case(ask_state="FAILED" OR ask_state="STALLED", 1, ask_state="WAITING", 2, ask_state="REPLIED", 3, 1=1, 3)
-| table ask_state, ask_message, _color_rank
-"""
 
 Q_DQ_AI_REPLIES = r"""
 | makeresults
@@ -2803,540 +1668,11 @@ Q_DQ_AI_REPLIES = r"""
 """
 
 
-def data_quality_agent() -> dict:
-    findings_table = table(
-        "WORK QUEUE — click a row to select it; Approve / Dismiss in the row records the decision; Fix asks the AI again",
-        "ds_dq_queue",
-        count=20,
-    )
-    findings_table["showLastUpdated"] = False
-    findings_table["eventHandlers"] = [
-        {
-            "type": "drilldown.setToken",
-            "options": {
-                "tokens": [
-                    {"token": "tok_finding_id", "key": "row._finding_id.value"},
-                    {"token": "tok_entity", "key": "row.entity.value"},
-                    {"token": "tok_issue", "key": "row.issue.value"},
-                    {"token": "tok_ai_brief", "key": "row._ai_brief.value"},
-                    {"token": "tok_ai_ask", "key": "row._ai_auto.value"},
-                    {"token": "tok_row_status", "key": "row.status.value"},
-                    {"token": "tok_cell", "key": "name"},
-                ]
-            },
-        }
-    ]
-    findings_table["options"]["headerVisibility"] = "fixed"
-    column_formats(findings_table, {
-        "severity": {"width": 90, "align": "center"},
-        "issue": {"width": 240},
-        "entity": {"width": 130},
-        "fix": {"width": 270},
-        "recurring": {"width": 100, "align": "center"},
-        "confidence": {"width": 80, "align": "center"},
-        "status": {"width": 90, "align": "center"},
-        "approve": {"width": 80, "align": "center"},
-        "dismiss": {"width": 80, "align": "center"},
-    })
-    suggestion_table = table(
-        "SELECTED SUGGESTION — why it fired and what to do",
-        "ds_dq_selected",
-        count=3,
-    )
-    suggestion_table.pop("eventHandlers", None)
-    suggestion_table["showLastUpdated"] = False
-    recorded_table = table("RECORDED DECISION", "ds_dq_recorded", count=3)
-    recorded_table.pop("eventHandlers", None)
-    recorded_table["showLastUpdated"] = False
-    brief_table = table("OPTIONAL — briefing to paste into Splunk AI Assistant", "ds_dq_brief", count=1)
-    brief_table.pop("eventHandlers", None)
-    replies_table = table("AI SUGGESTED FIX — fills in when you select a row", "ds_dq_ai_replies", count=1)
-    replies_table.pop("eventHandlers", None)
-    replies_table["showLastUpdated"] = False
-    column_formats(replies_table, {
-        "ai_suggested_fix": {"width": 430},
-        "recurring": {"width": 100, "align": "center"},
-        "earlier_ai_suggestion": {"width": 310},
-        "first_suggested_at": {"width": 120},
-        "from_ai": {"width": 100},
-        "requested_at": {"width": 100},
-    })
-    ask_msg_table = table("ASK RESULT — waiting or failed", "ds_dq_ai_ask_status", count=1)
-    ask_msg_table.pop("eventHandlers", None)
-    ask_msg_table["showLastUpdated"] = False
-    sample_table = table("SAMPLE CONFIG — replace anything in angle brackets; nothing is applied", "ds_dq_config_sample", count=20)
-    sample_table.pop("eventHandlers", None)
-    sample_table["showLastUpdated"] = False
-    column_formats(sample_table, {"part": {"width": 160}, "text": {"width": 1000}})
-    ai_list_table = table("ALL AI SUGGESTIONS — newest first", "ds_dq_ai_list", count=10)
-    ai_list_table.pop("eventHandlers", None)
-    ai_list_table["hideWhenNoData"] = True
-    column_formats(ai_list_table, {
-        "suggested_at": {"width": 130},
-        "entity": {"width": 110},
-        "issue": {"width": 150},
-        "suggestion": {"width": 340},
-        "recurring": {"width": 100, "align": "center"},
-        "first_suggested_at": {"width": 130},
-        "from_ai": {"width": 120},
-        "decision": {"width": 80, "align": "center"},
-    })
-    return {
-        "title": "Derek+ Data Quality Agent",
-        "description": "Click Approve or Dismiss in a queue row to record the decision. Search does not open.",
-        "defaults": defaults(),
-        "inputs": {
-            "input_global_trp": timerange("-24h@h,now"),
-            "input_ask": {
-                "type": "input.text",
-                "title": "Filter (try hec, cpu, silent, or all)",
-                "options": {"token": "tok_ask", "defaultValue": "all"},
-            },
-            "input_finding": {
-                "type": "input.text",
-                "title": "Selected suggestion (click a queue row)",
-                "options": {"token": "tok_finding_id", "defaultValue": "none"},
-            },
-            "input_ai_ask": {
-                "type": "input.text",
-                "title": "Ask latch (set by ASK)",
-                "options": {"token": "tok_ai_ask", "defaultValue": "review"},
-            },
-            "input_ai_list": {
-                "type": "input.text",
-                "title": "List latch (set by LIST AI SUGGESTIONS)",
-                "options": {"token": "tok_ai_list", "defaultValue": "hide"},
-            },
-            "input_cell": {
-                "type": "input.text",
-                "title": "Clicked column (set by clicking a queue row)",
-                "options": {"token": "tok_cell", "defaultValue": "none"},
-            },
-            "input_row_status": {
-                "type": "input.text",
-                "title": "Selected row status",
-                "options": {"token": "tok_row_status", "defaultValue": "none"},
-            },
-            "input_entity": {
-                "type": "input.text",
-                "title": "Selected entity",
-                "options": {"token": "tok_entity", "defaultValue": "none"},
-            },
-            "input_issue": {
-                "type": "input.text",
-                "title": "Selected issue",
-                "options": {"token": "tok_issue", "defaultValue": "none"},
-            },
-            "input_ai_brief": {
-                "type": "input.text",
-                "title": "Selected briefing",
-                "options": {"token": "tok_ai_brief", "defaultValue": "none"},
-            },
-        },
-        "dataSources": {
-            "ds_dq_findings": ds("Agent cycle findings", Q_DQ_AGENT_FINDINGS, "-24h", "now", refresh=None),
-            "ds_dq_asked": chain("Asked findings", "ds_dq_findings", Q_DQ_AGENT_ASK),
-            "ds_dq_queue": chain("Work queue", "ds_dq_asked", Q_DQ_QUEUE_VIEW),
-            "ds_dq_status": chain("Agent status", "ds_dq_asked", Q_DQ_AGENT_STATUS),
-            "ds_dq_config_sample": chain("Sample config", "ds_dq_asked", Q_DQ_CONFIG_SAMPLE),
-            "ds_dq_selected": chain("Selected suggestion", "ds_dq_asked", Q_DQ_SUGGESTION),
-            "ds_dq_brief": chain(
-                "AI briefing",
-                "ds_dq_asked",
-                """
-| where finding_id="$tok_finding_id$" AND "$tok_finding_id$"!="none"
-| table ai_brief
-""".strip(),
-            ),
-            "ds_dq_save": ds("Write agent decision", Q_DQ_SAVE_DECISION, "0", "now", refresh=None),
-            "ds_dq_recorded": chain("Recorded decision", "ds_dq_save", "| where 1=0\n| append [\n" + Q_DQ_RECORDED_READ.strip() + "\n]"),
-            "ds_dq_ai_status": ds("AI provider status", Q_DQ_AI_CONN_TEST, "0", "now", refresh=None),
-            "ds_dq_ai_write": ds("Write ASK request", Q_DQ_AI_ASK_WRITE, "0", "now", refresh=None),
-            "ds_dq_ai_ask_status": chain("ASK wait or fail", "ds_dq_ai_write", "| where 1=0\n| append [\n" + Q_DQ_AI_ASK_STATUS.strip() + "\n]"),
-            "ds_dq_ai_replies": chain("AI suggested fix", "ds_dq_ai_write", "| where 1=0\n| append [\n" + Q_DQ_AI_REPLIES.strip() + "\n]"),
-            "ds_dq_ai_list_button": ds("List suggestions control", Q_DQ_AI_LIST_BUTTON, "0", "now", refresh=None),
-            "ds_dq_ai_list": chain("All AI suggestions", "ds_dq_ai_write", "| where 1=0\n| append [\n" + Q_DQ_AI_LIST.strip() + "\n]"),
-        },
-        "visualizations": {
-            "viz_header": md(
-                "# Derek+ Data Quality Agent\n"
-                "**Click a row** and the AI asks your saved provider for a suggested fix automatically. "
-                "Read the playbook fix and the AI suggested fix, then **click Approve or Dismiss in that row** to record the decision. "
-                "Search does not open. The agent never changes Splunk by itself."
-            ),
-            "viz_status": single_status("Queue health", "ds_dq_status", "agent_status", "issues"),
-            "viz_count": single_number("Open suggestions", "ds_dq_status", "issues", "", spark=None, precision=0),
-            "viz_ai_status": {
-                **single_status("AI setup (click to open)", "ds_dq_ai_status", "tile_status", "tile_status"),
-                "eventHandlers": [
-                    {
-                        "type": "drilldown.linkToDashboard",
-                        "options": {
-                            "app": "splunk_exec_health",
-                            "dashboard": "ai_provider_setup",
-                            "newTab": False,
-                        },
-                    }
-                ],
-            },
-            "viz_findings": findings_table,
-            "viz_selected": suggestion_table,
-            "viz_recorded": recorded_table,
-            "viz_brief": brief_table,
-            "viz_ai_ask_state": single_status("ASK status", "ds_dq_ai_ask_status", "ask_state", "ask_state"),
-            "viz_ai_ask_msg": ask_msg_table,
-            "viz_ai_replies": replies_table,
-            "viz_config_sample": sample_table,
-            "viz_ai_list_button": decision_button("", "ds_dq_ai_list_button", token="tok_ai_list", fill=BLUE),
-            "viz_ai_list": ai_list_table,
-            "viz_footer": md(
-                "Approve or Dismiss only records a decision. UF, HEC, and index repairs stay runbooks."
-                "Selecting a row asks the saved provider automatically; click the **Fix** cell in a row to ask again. Search does not open. "
-                "Every reply is saved; **LIST AI SUGGESTIONS** shows them all. "
-                "**RECURRING** means an AI suggestion for the same issue and entity was saved at least 24 hours ago; "
-                "the earlier suggestion is shown with the new one and sent to the provider. "
-                "A decision closes a problem for 24 hours; one still happening after that reopens for a new decision. "
-                "Sample configs are templates to adapt by hand; the app never applies them. "
-                "The API key stays in the AI provider lookup — never in this queue table."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 90),
-                block("viz_status", 0, 90, 400, 130),
-                block("viz_count", 400, 90, 400, 130),
-                block("viz_ai_status", 800, 90, 400, 130),
-                block("viz_findings", 0, 220, 1200, 300),
-                block("viz_selected", 0, 520, 1200, 220),
-                block("viz_ai_replies", 0, 740, 1200, 170),
-                block("viz_config_sample", 0, 910, 1200, 380),
-                block("viz_ai_ask_state", 0, 1290, 280, 130),
-                block("viz_ai_ask_msg", 280, 1290, 920, 130),
-                block("viz_recorded", 0, 1420, 1200, 130),
-                block("viz_brief", 0, 1550, 1200, 130),
-                block("viz_footer", 0, 1680, 1200, 80),
-                block("viz_ai_list_button", 0, 1760, 400, 90),
-                block("viz_ai_list", 0, 1850, 1200, 460),
-            ],
-            extra_inputs=[
-                "input_ask",
-            ],
-        ),
-    }
-
-
-def ai_provider_setup() -> dict:
-    saved_table = table("Saved settings (key is stored, not displayed)", "ds_ai_saved", count=5)
-    saved_table.pop("eventHandlers", None)
-    reason_table = table("Why this status", "ds_ai_reason", count=1)
-    reason_table.pop("eventHandlers", None)
-    reason_table["showLastUpdated"] = False
-    conn_reason_table = table("Why this connection result", "ds_ai_conn_reason", count=1)
-    conn_reason_table.pop("eventHandlers", None)
-    conn_reason_table["showLastUpdated"] = False
-    providers_table = table("Supported providers", "ds_ai_providers", count=10)
-    providers_table.pop("eventHandlers", None)
-    return {
-        "title": "AI provider setup",
-        "description": "Set provider, model, and key, then click SAVE. Search does not open.",
-        "defaults": {},
-        "inputs": {
-            "input_cfg_provider": {
-                "type": "input.dropdown",
-                "title": "AI provider",
-                "options": {
-                    "token": "tok_cfg_provider",
-                    "defaultValue": "none",
-                    "items": [
-                        {"label": "None — local briefing only", "value": "none"},
-                        {"label": "OpenAI", "value": "openai"},
-                        {"label": "Cisco AI Defense", "value": "cisco"},
-                        {"label": "Azure OpenAI", "value": "azure"},
-                        {"label": "Anthropic", "value": "anthropic"},
-                        {"label": "Custom OpenAI-compatible", "value": "custom"},
-                    ],
-                },
-            },
-            "input_cfg_model": {
-                "type": "input.dropdown",
-                "title": "Model",
-                "options": {
-                    "token": "tok_cfg_model",
-                    "defaultValue": "none",
-                    "selectFirstSearchResult": True,
-                    "items": model_dropdown_items(),
-                },
-                "dataSources": {"primary": "ds_ai_models"},
-            },
-            "input_cfg_key": {
-                "type": "input.text",
-                "title": "API key",
-                "options": {"token": "tok_cfg_key", "defaultValue": ""},
-            },
-            "input_cfg_save": {
-                "type": "input.text",
-                "title": "Save latch (set by SAVE)",
-                "options": {"token": "tok_cfg_save", "defaultValue": "review"},
-            },
-        },
-        "dataSources": {
-            "ds_ai_current": chain(
-                "Saved AI config",
-                "ds_ai_conn_write",
-                "| where 1=0\n| append [\n" + Q_DQ_AI_CONN_TEST.strip() + '\n| eval _gate="$tok_cfg_save$"\n]',
-            ),
-            "ds_ai_reason": chain(
-                "Setup reason",
-                "ds_ai_current",
-                "| table setup_reason, ai_status, _color_rank",
-            ),
-            "ds_ai_conn_reason": chain(
-                "Connection test reason",
-                "ds_ai_current",
-                "| table conn_reason, conn_status, _color_rank",
-            ),
-            "ds_ai_saved": chain(
-                "Saved settings view",
-                "ds_ai_current",
-                "| table mode, provider, provider_label, model, key_state, endpoint, inbox_index, inbox_sourcetype, notes, _color_rank",
-            ),
-            "ds_ai_providers": ds(
-                "Provider catalog",
-                "| inputlookup dq_agent_ai_providers | eval _color_rank=3 | table provider, provider_label, default_endpoint, notes, _color_rank",
-                "0",
-                "now",
-                refresh=None,
-            ),
-            "ds_ai_models": ds("Models for selected provider", Q_DQ_AI_MODELS, "0", "now", refresh=None),
-            "ds_ai_save": ds("Save control", Q_DQ_AI_SAVE_BUTTON, "0", "now", refresh=None),
-            "ds_ai_write": ds("Write AI config", Q_DQ_AI_SAVE_CONFIG, "0", "now", refresh=None),
-            "ds_ai_conn_write": chain("Connection test", "ds_ai_write", "| where 1=0\n| append [\n" + Q_DQ_AI_CONN_WRITE.strip() + "\n]"),
-        },
-        "visualizations": {
-            "viz_header": md(
-                "# AI provider setup\n"
-                "Pick an **AI provider**, then a **model** from the dropdown, enter the **API key**, and click **SAVE**. "
-                "That writes provider config to KV Store on this search head (`dq_agent_ai_config`) and runs a **connection test**. Search does not open. "
-                "The key is never shown after save and **survives app updates**. Leave key blank to keep the value already stored."
-            ),
-            "viz_status": single_status("Setup status", "ds_ai_current", "ai_status", "status_color"),
-            "viz_conn": single_status("Connection test", "ds_ai_current", "conn_status", "conn_status"),
-            "viz_reason": reason_table,
-            "viz_conn_reason": conn_reason_table,
-            "viz_steps": md(
-                "## After a READY save\n"
-                "SAVE sends one short ping **straight from this search head** to the provider with the `derekaiping` command. "
-                "**Anthropic** goes to `https://api.anthropic.com/v1/messages` with a Claude model. No gateway or webhook. "
-                "**PASS** means the provider replied. **FAIL** has the provider's reason in **Connection test** (for example HTTP 401 means the key was rejected).\n"
-                "1. Pick the provider and model, enter the key, click **SAVE**.\n"
-                "2. Splunk Cloud must allow outbound HTTPS from the search head to the provider host. If the reason says it cannot reach the provider, ask Splunk Support to allow it.\n"
-                "3. Open **Derek+ Data Quality Agent**, review a finding, click **ASK**.\n"
-                "**FAILED** setup means provider, model, key, or endpoint is missing. "
-                "Pick **None** and SAVE to turn the provider off."
-            ),
-            "viz_current": saved_table,
-            "viz_providers": providers_table,
-            "viz_save": decision_button("", "ds_ai_save", token="tok_cfg_save", fill=BTN_GREEN),
-            "viz_footer": md(
-                "SAVE stores the key in KV Store collection `dq_agent_ai_config` on this search head. "
-                "App updates do not overwrite it. The install package does not ship a live API key. "
-                "HEC token secrets and webhook URLs still do not belong in this app. The key is read only by the search that calls the provider."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 90),
-                input_block("input_cfg_provider", 0, 90, 250, 95),
-                input_block("input_cfg_model", 250, 90, 250, 95),
-                input_block("input_cfg_key", 500, 90, 400, 95),
-                block("viz_save", 900, 90, 300, 95),
-                block("viz_status", 0, 185, 200, 140),
-                block("viz_conn", 200, 185, 200, 140),
-                block("viz_reason", 400, 185, 400, 140),
-                block("viz_conn_reason", 800, 185, 400, 140),
-                block("viz_steps", 0, 325, 1200, 150),
-                block("viz_current", 0, 475, 1200, 180),
-                block("viz_providers", 0, 655, 1200, 220),
-                block("viz_footer", 0, 875, 1200, 80),
-            ],
-            include_time=False,
-        ),
-    }
-
-
-APP_VERSION = "1.7.100"
-APP_ID = "splunk_exec_health"
-APP_LABEL = "Splunk IQ"
-
-
-def about() -> dict:
-    return {
-        "title": "About",
-        "description": f"About {APP_LABEL}",
-        "defaults": {},
-        "inputs": {},
-        "dataSources": {},
-        "visualizations": {
-            "viz_header": md(
-                f"# About {APP_LABEL}\n"
-                "Executive traffic-light health for Splunk Cloud Platform and Splunk Enterprise. "
-                "This page is the in-app About view; open **README** in the Help menu for setup and tuning."
-            ),
-            "viz_what": md(
-                "## What this app does\n"
-                f"**{APP_LABEL}** watches whether data is still arriving, not only whether servers ping.\n\n"
-                "- **Ingestion vs baseline** — daily GB compared to a 7-day moving average, not a static GB cap\n"
-                "- **Heartbeat vs data** — `_internal` phone-home versus last indexed event (`tstats`)\n"
-                "- **HEC tokens** — rolling 1-hour throughput and silence detection\n"
-                "- **SC4S / syslog** — events per source so a hung collector is visible\n"
-                "- **Edge / Ingest Processors** — in vs out, filter efficiency, dropped or queued data\n"
-                "- **Derek+ Data Quality Agent** — Observe health tiles and learned ingest bounds, Investigate (tools), Hypothesize (playbooks), Propose, then **Human Act**\n\n"
-                "It is an executive overlay. It does **not** replace the Cloud Monitoring Console or Monitoring Console."
-            ),
-            "viz_identity": md(
-                "## App identity\n"
-                f"- **Display name:** {APP_LABEL}\n"
-                f"- **App id:** `{APP_ID}`\n"
-                f"- **Version:** {APP_VERSION}\n"
-                "- **Author:** SplunkHealth\n"
-                "- **License:** Apache License 2.0 (`LICENSE` in the app package)\n"
-                "- **UI:** Dashboard Studio (dark theme)\n"
-                "- **Platforms:** Splunk Cloud (Victoria and Classic) and Splunk Enterprise\n\n"
-                "The folder name must stay `splunk_exec_health`. Splunk app ids cannot contain spaces or `+`."
-            ),
-            "viz_cloud": md(
-                "## Splunk Cloud compatibility\n"
-                "- Search-head app only (`targetWorkloads: _search_heads` in `app.manifest`)\n"
-                "- No cluster-manager or search-head-cluster REST (those endpoints 403 on Cloud)\n"
-                "- Instance health from the `_internal` health report (PeriodicHealthReporter); search-head load from `_introspection`\n"
-                "- One Python search command, `bin/derekaiping.py` (standard library only), calls the AI provider directly from the search head. No modular inputs or indexes.conf. Splunk Cloud vetting may ask for review of the command\n"
-                "- No MLTK dependency; baselining uses `streamstats` and built-in `predict`\n"
-                "- Knowledge objects writable by `admin`, `power`, and `sc_admin`\n"
-                "- The Data Quality Agent records a decision only after a human clicks APPROVE or DISMISS AI provider, model, and key are saved from the setup page to KV Store so the key survives app updates; SAVE also runs a direct connection test against the provider\n"
-                "- Every AI reply is appended to KV Store collection `dq_agent_ai_suggestions` so the history survives app updates\n"
-                "- `commands.conf` marks `outputlookup` not-risky in this app so the approvals lookup can be written from the dashboard\n\n"
-                "Self-service Cloud install requires AppInspect **0 failures, 0 errors, 0 manual checks** "
-                "(`private_app` / `private_victoria` / `private_classic`). Install as **sc_admin** via "
-                "**Apps → Manage apps → Install app from file**."
-            ),
-            "viz_security": md(
-                "## Security\n"
-                "This app does **not** store SMTP passwords, Slack webhooks, API tokens, LLM keys, HEC token secrets, "
-                "certificates, or other credentials. Map HEC token **names** only in `lookups/hec_token_map.csv`. "
-                "Playbooks, approvals, and AI request lookups hold runbook text only. "
-                "Optional AI providers are configured on **Configure → AI provider**. The API key is entered once on the setup page and stored in KV Store; it is never in the package."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 100),
-                block("viz_what", 0, 100, 600, 380),
-                block("viz_identity", 600, 100, 600, 380),
-                block("viz_cloud", 0, 480, 600, 280),
-                block("viz_security", 600, 480, 600, 280),
-            ],
-            include_time=False,
-        ),
-    }
-
-
-def readme() -> dict:
-    return {
-        "title": "README",
-        "description": f"How to use {APP_LABEL}",
-        "defaults": {},
-        "inputs": {},
-        "dataSources": {},
-        "visualizations": {
-            "viz_header": md(
-                f"# README — {APP_LABEL}\n"
-                "How to read the dashboards, which indexes to grant, and how to tune macros and alerts. "
-                "Open **About** for version, license, and Cloud packaging details."
-            ),
-            "viz_dashboards": md(
-                "## Dashboards\n"
-                f"- **{APP_LABEL}** — the summary page: overall GREEN / YELLOW / RED, a status per area that opens its dashboard, and the reasons behind each status\n"
-                "- **Host Heartbeat & Instance Health** — last indexed data vs last `_internal` heartbeat; ingestion latency; 24-hour 2σ volume baseline; splunkd health by feature; CPU/memory; blocked queues\n"
-                "- **HEC Token Performance** — events per token; ALERT if a ~100 eps token sits at 0 for 5 minutes\n"
-                "- **SC4S Syslog & Edge/Ingest Processors** — syslog sources, Edge in vs out, filter efficiency\n"
-                "- **Data Topology** — sources → Windows UF / Linux UF / HF / Other TCP:port / Other UDP:port → index; click a source for latest event, totals, 24h trend, and 2σ drop/burst outliers\n"
-                "- **Derek+ Data Quality Agent** — agentic loop over health tiles and learned ingest bounds; a human must APPROVE or DISMISS\n"
-                "- **AI provider setup** — Configure → AI provider: provider, model dropdown, and key, then SAVE (runs a connection test; key persists in KV Store across app updates)\n\n"
-                "**GREEN** = within baseline · **YELLOW** = watch · **RED** = action required."
-            ),
-            "viz_heartbeat": md(
-                "## Heartbeat vs data\n"
-                "- **OK** — recent indexed data\n"
-                "- **DELAYED** — data older than 15 minutes\n"
-                "- **DATA SILENT** — `_internal` heartbeat is fresh, indexed data is not\n"
-                "- **HEARTBEAT ONLY** — heartbeat exists, no indexed data in range\n"
-                "- **HOST DOWN** — neither heartbeat nor data\n\n"
-                "DATA SILENT is the failure this app is built to catch: the forwarder is up, the pipeline is not."
-            ),
-            "viz_indexes": md(
-                "## Indexes and role access\n"
-                "Grant the viewing role search on:\n\n"
-                "- `_internal` — heartbeats, license usage, health report, HEC request errors\n"
-                "- `_introspection` — CPU / memory, per-token HEC metrics\n"
-                "- `_metrics` — Edge Processor (optional)\n"
-                "- Customer event indexes used in `exec_health_idx` (default `*`)\n\n"
-                "On Splunk Cloud, `sc_admin` already has the internal indexes. Narrow `exec_health_idx` and "
-                "`exec_health_sc4s_idx` if `index=*` is too wide for your workload limits."
-            ),
-            "viz_macros": md(
-                "## Macros (Settings → Search macros)\n"
-                "- `exec_health_idx` — `*` — index glob for `tstats`\n"
-                "- `exec_health_sc4s_idx` — `*` — index glob for SC4S error event searches\n"
-                "- `exec_health_sigma` — `2` — stdevs below host mean → ALERT\n"
-                "- `exec_health_silence_sec` — `3600` — seconds without data → DATA SILENT\n"
-                "- `exec_health_latency_sec` — `300` — p95 index lag (seconds) before a host is DELAYED\n"
-                "- `exec_health_heartbeat_sec` — `600` — seconds without `_internal` → missing heartbeat\n"
-                "- `exec_health_drop_red_pct` — `50` — % below 7-day MA → RED\n"
-                "- `exec_health_drop_yellow_pct` — `20` — % below 7-day MA → YELLOW\n"
-                "- `exec_health_hec_baseline_eps` — `100` — rolling EPS before HEC silence is RED\n"
-                "- `exec_health_hec_silence_min` — `5` — silent minutes to flag a HEC token\n"
-                "- `exec_health_sc4s` — syslog / SC4S sourcetype filter\n"
-                "- `exec_health_health_report` — splunkd health report (`health.log`, PeriodicHealthReporter)\n"
-                "- `exec_health_hec_metrics` / `exec_health_hec_normalize` — per-token HEC metrics in `_introspection`\n"
-                "- `exec_health_edge_mstats` — `index=_metrics`"
-            ),
-            "viz_alerts": md(
-                "## Alerts\n"
-                "Health alerts ship **disabled** (`enableSched = 0`) with **no email action**. "
-                "AI calls do not use an alert or a webhook. SAVE and ASK call the provider directly with the `derekaiping` command.\n\n"
-                "1. Confirm the searches return expected rows on your stack\n"
-                "2. **Settings → Searches, reports, and alerts** (this app) → enable the health alerts you want\n"
-                "3. Attach email or Slack **in Splunk Web** — do not put webhook URLs or passwords in this app\n\n"
-                "Searches:\n"
-                "- Ingestion below `predict()` 95% lower bound (hourly, last complete hour)\n"
-                "- Host volume 2σ drop\n"
-                "- HEC token silence\n"
-                "- Host data silent with heartbeat\n"
-                "- Data quality agent report (open findings + proposed fixes; enable email yourself — the agent never auto-fixes)"
-            ),
-            "viz_hec": md(
-                "## HEC token names\n"
-                "Optional lookup `lookups/hec_token_map.csv` columns: `token`, `token_name`, `owner`. "
-                "Store only the identifier that already appears in `_internal` metrics — **never** the HEC token secret."
-            ),
-        },
-        "layout": grid(
-            [
-                block("viz_header", 0, 0, 1200, 100),
-                block("viz_dashboards", 0, 100, 600, 320),
-                block("viz_heartbeat", 600, 100, 600, 320),
-                block("viz_indexes", 0, 420, 600, 300),
-                block("viz_macros", 600, 420, 600, 300),
-                block("viz_alerts", 0, 720, 600, 320),
-                block("viz_hec", 600, 720, 600, 320),
-            ],
-            include_time=False,
-        ),
-    }
+APP_VERSION = "1.7.102"
 
 
 # ---------------------------------------------------------------------------
-# Saved searches (alerts) — rendered from the same search cores as the dashboards
+# Saved searches (alerts) — rendered from the same search cores as the pages
 # ---------------------------------------------------------------------------
 
 SAVEDSEARCHES = ROOT / "default" / "savedsearches.conf"
@@ -3465,7 +1801,8 @@ SAVED_SEARCHES = [
 
 def render_savedsearches() -> str:
     out = [SS_HEADER.rstrip("\n")]
-    searches = [(s, SS_COMMON) for s in SAVED_SEARCHES] + [(s, CACHE_COMMON) for s in CACHE_SAVED_SEARCHES]
+    searches = ([(s, SS_COMMON) for s in SAVED_SEARCHES] + [(s, CACHE_COMMON) for s in CACHE_SAVED_SEARCHES]
+                + [(s, CACHE_COMMON) for s in SETUP_SAVED_SEARCHES])
     for (name, search, description, specific), common in searches:
         lines = [ln.rstrip() for ln in search.strip().splitlines() if ln.strip()]
         body = " \\\n".join(lines)
@@ -3479,8 +1816,7 @@ def render_savedsearches() -> str:
     return "\n".join(out) + "\n"
 
 
-
-# Indexes named in lookups/feed_catalog.csv. An empty catalog searches a name that
+# Indexes named in the feed_catalog KV collection. An empty catalog searches a name that
 # matches nothing, so these panels never fall through to every index.
 def _catalog_indexes(state_clause: str) -> str:
     return (
@@ -3762,11 +2098,11 @@ Q_KO_LOOKUPS = (r"""
 """).strip()
 
 
-# Scheduler log rows for the app's own Exec Health searches. The heal panel uses
+# Scheduler log rows for the app's cache and setup searches. The heal panel uses
 # these to find scheduled slots that never ran. One row per run, not a list(),
 # because list() is capped at 100 values and a */5 search has 288 runs a day.
 Q_HEAL_RUNS = r"""
-search index=_internal sourcetype=scheduler savedsearch_name="Exec Health - *" earliest=-$tok_heal_window$
+search index=_internal sourcetype=scheduler (savedsearch_name="Exec Health Cache - *" OR savedsearch_name="Exec Health Setup - *") earliest=-$tok_heal_window$
 | eval run_epoch=_time
 | fields savedsearch_name run_epoch
 | sort 0 savedsearch_name run_epoch
@@ -3937,8 +2273,15 @@ Q_KO_APPS_CACHED = _ko_cached(Q_KO_APPS, [(
 Q_KO_MACROS_CACHED = _ko_cached(Q_KO_MACROS, [(_KO_SCHED, _KO_SCHED_CACHED)])
 Q_KO_LOOKUPS_CACHED = _ko_cached(Q_KO_LOOKUPS, [(_KO_SCHED, _KO_SCHED_CACHED)])
 
-# dataset -> (label, producer SPL, reader fields or None, cron, earliest, latest)
+# dataset -> (label, producer SPL, cron, earliest, latest)
+# Each cache starts on its own minute so no two cache searches, and no shipped
+# alert, start together: areas 1,6,11..; dq_findings 3,18,33,48; baseline
+# 13,28,43,58; heartbeat 2; host_season 4; index_season 5; empty_hours 14;
+# topo_full 9,39; ko_usage 17; ko_load 21 every 4 hours. Alerts use 7, 12, */5 and */15.
 CACHES = {
+    "license": ("License usage by day",
+                cache_producer("license", license_by_day("earliest=-15d@d latest=@d")),
+                "8 * * * *", "-15d@d", "@d"),
     "areas": ("Executive status by area", cache_producer("areas", exec_area_rollup()),
               "1-59/5 * * * *", "-15m", "now"),
     "dq_findings": ("Data quality agent findings",
@@ -3946,7 +2289,7 @@ CACHES = {
                     "3-59/15 * * * *", "-24h", "now"),
     "baseline": ("Host 24-hour volume baseline",
                  cache_producer("baseline", host_baseline_core() + BASELINE_VIEW),
-                 "6-59/15 * * * *", "-25h@m", "@m"),
+                 "13-59/15 * * * *", "-25h@m", "@m"),
     "heartbeat": ("Host heartbeat pattern",
                   cache_producer("heartbeat", heartbeat_learned_stats() + "\n| table " + ", ".join(HEARTBEAT_STATS_FIELDS)),
                   "2 * * * *", "-7d@h", "now"),
@@ -3956,7 +2299,7 @@ CACHES = {
     "index_season": ("Index same-hour volume", cache_producer("index_season", Q_INDEX_SEASON),
                      "5 * * * *", "-8d@h", "@h"),
     "empty_hours": ("Feed catalog empty hours", cache_producer("empty_hours", Q_EMPTY_HOURS),
-                    "7 * * * *", "-7d@h", "@h"),
+                    "14 * * * *", "-7d@h", "@h"),
     "topo_full": ("Data topology map", cache_producer("topo_full", Q_TOPO_FULL),
                   "9,39 * * * *", "-24h", "now"),
     "ko_usage": ("Knowledge object usage", Q_KO_USAGE_BUILD, "17 * * * *", "-1d@d", "now"),
@@ -3999,6 +2342,43 @@ CACHE_COMMON = [
     ("request.ui_dispatch_view", "search"),
     ("display.general.type", "statistics"),
     ("display.page.search.tab", "statistics"),
+]
+
+# The feed catalog lives in KV Store so upgrades keep admin edits. KV Store cannot
+# ship rows, so this search copies the starter rows in lookups/feed_catalog_seed.csv
+# once, with a marker row (kind="marker", ignored by every panel) recording that it
+# ran. It writes nothing while the marker exists. Deleting the marker brings back
+# the starter rows; their fixed keys mean edited starter rows are reset, not
+# duplicated.
+SETUP_SS_PREFIX = "Exec Health Setup - "
+SS_FEED_SEED = r"""
+| inputlookup feed_catalog_seed
+| eval _key=kind.":".index
+| append [
+    | makeresults
+    | eval _key="starter_rows_added", kind="marker", index="", expected_sourcetype="", expected_state="", min_silence_minutes="", notes="Starter rows were added on ".strftime(now(), "%F").". Keep this row. If it is deleted, the starter rows come back within the hour."
+    | fields - _time
+]
+| eval starter_done=[ | inputlookup feed_catalog where kind="marker" | stats count | eval count=if(count>0, 1, 0) | return $count ]
+| where starter_done=0
+| table _key, kind, index, expected_sourcetype, expected_state, min_silence_minutes, notes
+| outputlookup append=true key_field=_key feed_catalog
+"""
+
+SETUP_SAVED_SEARCHES = [
+    (
+        SETUP_SS_PREFIX + "Add starter feed catalog rows",
+        SS_FEED_SEED,
+        "Copies the starter rows (an example feed and the catch-all indexes) into the feed_catalog KV Store collection once, after install. "
+        "Does nothing while the marker row it writes is present, so it never changes rows an admin added or edited. Never alerts.",
+        [
+            ("enableSched", "1"),
+            ("cron_schedule", "27 * * * *"),
+            ("run_on_startup", "1"),
+            ("dispatch.earliest_time", "-1m"),
+            ("dispatch.latest_time", "now"),
+        ],
+    ),
 ]
 
 CACHE_COLLECTIONS = {CACHE_META: CACHE_META_FIELDS}
@@ -4050,13 +2430,15 @@ def emit_catalog() -> None:
     catalog = {
         "areas": entry(exec_area_rollup(), "-15m", "now", count=20,
                        cache=cache_spec("areas", cache_reader("areas", _table_fields(exec_area_rollup())), 900)),
-        "license_daily": entry(Q_LICENSE_DAILY, "-15d@d", "@d", count=30),
+        "license_daily": entry(Q_LICENSE_DAILY, "-15d@d", "@d", count=30,
+                               cache=cache_spec("license", Q_LICENSE_DAILY_CACHED, 3900)),
         "live": entry(Q_LIVE, "-15m", "now", count=5),
         "live_by_index": entry(Q_LIVE_BY_INDEX, "-15m", "now", count=50, timeout=120),
         "indexed_by_index": entry(Q_INDEXED_BY_INDEX, "-4h", "now", count=50, timeout=120),
         "agent_counts": entry(Q_DQ_AGENT_FINDINGS + "\n" + EXEC_AGENT_COUNTS, "-24h", "now", count=5, timeout=120,
                               cache=cache_spec("dq_findings", Q_DQ_AGENT_FINDINGS_CACHED + "\n" + EXEC_AGENT_COUNTS, 1800)),
-        "top_indexes": entry(Q_TOP_INDEXES, "-7d@d", "@d", count=12),
+        "top_indexes": entry(Q_TOP_INDEXES, "-7d@d", "@d", count=12,
+                             cache=cache_spec("license", Q_TOP_INDEXES_CACHED, 3900)),
         "state_counts": entry(Q_STATE_COUNTS, "-24h", "now", ["host_filter"], count=10),
         "phone_home": entry(Q_PHONE_HOME, "-24h", "now", ["host_filter"], count=300),
         "heartbeat_learned": entry(Q_HEARTBEAT_LEARNED, "-7d@h", "now", ["host_filter"], count=300, timeout=120,
@@ -4089,7 +2471,6 @@ def emit_catalog() -> None:
         "sc4s_time": entry(Q_SC4S_TIME, "-4h", "now", count=400),
         "sc4s_hosts": entry(Q_SC4S_HOSTS, "-4h", "now", count=100),
         "sc4s_errors": entry(Q_SC4S_ERRORS, "-4h", "now", count=100),
-        "sc4s_err_time": entry(Q_SC4S_ERR_TIME, "-4h", "now", count=300),
         "edge_summary": entry(Q_EDGE_SUMMARY, "-4h", "now", count=5),
         "edge_tp": entry(Q_EDGE_THROUGHPUT, "-4h", "now", count=100),
         "edge_queue": entry(Q_EDGE_QUEUE, "-4h", "now", count=100),
