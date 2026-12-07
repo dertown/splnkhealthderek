@@ -1,4 +1,4 @@
-/* Alerts page: Splunk best-practice alerts, their state, live results, and an AI explanation.
+/* Alerts page: the alerts this app adds beyond the Cloud Monitoring Console (plus three kept on request), their state, live results, and an AI explanation.
    Reads run named searches only. Ask AI is the one click-only search (alert_ai); its reply is
    shown here and is not stored. Nothing on this page changes Splunk. */
 (function () {
@@ -32,7 +32,7 @@
   }
 
   function windowLabel(value) {
-    var map = { '-15m': 'last 15 minutes', '-60m': 'last hour', '-24h': 'last 24 hours', '@d': 'today' };
+    var map = { '-15m': 'last 15 minutes', '-60m': 'last hour', '-1h@h': 'last full hour', '-4h': 'last 4 hours', '-24h': 'last 24 hours', '@d': 'today', '-7d@h': 'last 7 days', '-8d@h': 'last 8 days', '-30d@d': 'last 30 days' };
     return map[value] || value;
   }
 
@@ -113,7 +113,7 @@
       if (s.count) withRows++;
     });
     Health.stats(document.getElementById('stats'), [
-      { val: ALERTS.length, lbl: 'Best-practice alerts' },
+      { val: ALERTS.length, lbl: 'Alerts' },
       { val: enabled, lbl: 'Enabled', kind: enabled ? 'ok' : '' },
       { val: fired, lbl: 'Fired in 7 days', kind: fired ? 'bad' : 'ok' },
       { val: checked ? withRows : '–', lbl: 'With results now (' + checked + ' checked)', kind: withRows ? 'bad' : '' }

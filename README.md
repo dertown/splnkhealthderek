@@ -75,8 +75,8 @@ Confirmed paths come from a forwarder or deployment server naming the host. Infe
 The installable Cloud package lives in [`dist/`](dist/). GitHub keeps `latest.spl` plus the **last two versions**:
 
 - **[latest.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/latest.spl)** — always the current build
-- **[splunk_exec_health-1.7.105.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.105.spl)** — 1.7.105
-- **[splunk_exec_health-1.7.104.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.104.spl)** — previous
+- **[splunk_exec_health-1.7.106.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.106.spl)** — 1.7.106
+- **[splunk_exec_health-1.7.105.spl](https://github.com/dertown/splnkhealthderek/raw/main/dist/splunk_exec_health-1.7.105.spl)** — previous
 
 Browse the folder: https://github.com/dertown/splnkhealthderek/tree/main/dist
 
@@ -88,7 +88,7 @@ Use the packaged `.spl` (search-head only, no `local/`, no `tools/`, no `.git`):
 
 1. Sign in as **sc_admin**.
 2. **Apps → Manage apps → Install app from file**.
-3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.105.spl`).
+3. Upload `dist/latest.spl` (or `dist/splunk_exec_health-1.7.106.spl`).
 4. Splunk Cloud runs AppInspect automatically. The report must show 0 failures, 0 errors, and 0 manual checks for self-service install.
 5. Open **Splunk IQ** from the app menu.
 
@@ -157,26 +157,31 @@ The **Exec Health - …** alerts are never touched. They ship off so this app ca
 
 Do not put SMTP passwords, Slack webhook URLs, API tokens, or HEC token **secrets** in `default/` or `local/` of this app. Notification credentials belong in Splunk’s alert-action / email configuration, not in source control.
 
-## Alerts page (Splunk best-practice alerts)
+## Alerts page
 
-**Reports > Alerts** (view `health_alerts`) lists 13 monitoring alerts taken from Splunk's documentation. Each card links the page it came from. The sources are the Monitoring Console platform alerts, the Monitoring Console Forwarders and Data Quality dashboards, the Splunk Cloud Health dashboard and splunkd health report, *Create custom indexes*, and the `lastChanceIndex` setting in `indexes.conf`. Each card says which thresholds the documentation states and which are this app's own choice.
+**Reports > Alerts** (view `health_alerts`) lists 20 alerts. Seventeen are ones that the Splunk Cloud **Cloud Monitoring Console (CMC)** does not ship. Three are kept on request even though CMC has a similar alert: missing forwarders, saturated event-processing queues, and skipped search percentage. CMC's preconfigured alerts ([Use the Alerts dashboard](https://help.splunk.com/en/splunk-cloud-platform/administer/admin-manual/10.8/monitor-your-splunk-cloud-platform-deployment/use-the-alerts-dashboard)) cover HEC 503 errors, bucket size and range, cache activity transfer, Universal and Heavy forwarder end of support, high-memory searches, TLS and mTLS faults, blocked indexer queues, ingest volume, new data in `lastchanceindex`, quarantined CSV lookups, S3 scan volume, skipped searches, storage capacity, SVC utilization, and missing forwarders. Apart from those three, none is repeated here. The Monitoring Console platform alerts for memory, disk, indexer processor, search peers, licensing, and data in the catch-all index are not on this page, because the Monitoring Console already ships them.
 
-| Area | Alerts |
-| --- | --- |
-| Index hygiene | Data landing in the default index (main) · Data in the last chance (catch-all) index · Events sent to an index that does not exist |
-| Data onboarding | Event-processing issues (line breaking, timestamps, line merging) |
-| Search | Skipped search percentage above 25% · Search peer not responding |
-| Forwarders | Missing forwarders |
-| Indexing and resources | Saturated event-processing queues · Abnormal state of indexer processor · Critical system physical memory usage · Near critical disk usage |
-| Licensing | Total license usage near daily quota · Expired and soon to expire licenses |
+| Area | Alerts | Built from |
+| --- | --- | --- |
+| Index hygiene | Data landing in the default index (main) · Events sent to an index that does not exist | Splunk documentation on default indexes and `indexes.conf` |
+| Data onboarding | Event-processing issues (line breaking, timestamps, line merging) | Monitoring Console Data Quality dashboard (a dashboard, not an alert) |
+| Forwarders, indexing, search (kept on request) | Missing forwarders · Saturated event-processing queues · Skipped search percentage above 25% | Splunk Monitoring Console platform alerts and the Splunk Cloud Health dashboard; CMC has its own version of each |
+| Splunk IQ verdict | Executive overview shows a RED area | Executive overview |
+| Ingestion | Index volume below its usual for this hour · Expected index received no events in the last full hour | Executive overview, Data Topology feed catalog |
+| Hosts | Host quieter than its own heartbeat pattern · Ingestion latency high or clock ahead | Host Heartbeat & Instance Health |
+| HEC | HEC requests rejected by the collector (503 left out) · HEC token configuration failed to load | HEC Token Performance |
+| SC4S and Edge Processor | SC4S syslog source gone quiet · SC4S error or warning messages · Edge Processor queue filling or failing to export · Edge Processor receiving events but sending none | SC4S Syslog & Edge/Ingest Processors |
+| Feeds you expect | Expected feed gone quiet or missing · Expected feed arriving with the wrong sourcetype | Data Topology feed catalog |
+| Splunk IQ | Cache or setup search skipped or failed | Host Heartbeat & Instance Health (Self-heal) |
+
+The alerts built from a dashboard run that panel's own SPL, then keep the rows the panel colors red, so the card and the dashboard agree. Each card says which thresholds are Splunk's and which are this app's own choice. The five **Exec Health - …** alerts listed under Saved searches are separate: they stay where they are and are not repeated on this page.
 
 - They are saved searches named **Exec Health Alert - …**. They ship with `enableSched = 0` and no email action. Self-heal does not turn them on, because it only touches **Exec Health - …** searches. Enable them in **Settings > Searches, reports, and alerts**.
-- Set these macros in `local/macros.conf` first:
+- Two macros apply, set in `local/macros.conf`:
   - `exec_health_default_index`: default `index=main`.
   - `exec_health_main_expected`: the data you do expect in main. The default matches nothing.
-  - `exec_health_catchall_index`: default `index=lastchanceindex`. On Splunk Enterprise, use your `lastChanceIndex`.
-  - `exec_health_license_quota_gb`: default `0`, which means not set.
-- Disk, indexer processor, search peer and both licensing alerts are for Splunk Enterprise. On Splunk Cloud, Splunk manages those parts.
+- Other thresholds reuse the dashboards' settings: `exec_health_sigma`, `exec_health_season_samples`, `exec_health_heartbeat_samples`, `exec_health_latency_sec`, `exec_health_silence_sec`, `exec_health_sc4s`, and `exec_health_edge_mstats`. The feed alerts read the `feed_catalog` you edit on Data Topology, so a catalog with nothing marked active or no `min_silence_minutes` stays quiet.
+- The RED-area alert reads the status-by-area cache and ignores rows older than 60 minutes. It needs the **Exec Health Cache - Status by area** search, which ships enabled.
 - For each alert, the page shows whether it is enabled, its last run (from the scheduler log), when it last fired (from `alert_fired` in `_audit`), and how often it fired in the last 7 days. **Check now** runs the same search live. Alerts that fired load their results automatically.
 - **Ask AI: cause and fix** appears when an alert has results. It sends the alert's description and up to 25 result rows to the saved AI provider (`alert_ai`, a click-only search through `| derekaiping`). The reply gives the likely cause, a suggested fix, how to confirm it, and a confidence. For wrong-index data, it gives the `inputs.conf` `index =` change, the HEC token's default index, or a `props.conf`/`transforms.conf` `_MetaData:Index` route. The reply is shown on the page only. It is not stored, and nothing in Splunk is changed.
 
@@ -363,5 +368,5 @@ bash tools/package.sh
 `tools/package.sh` writes `dist/splunk_exec_health-<version>.spl` with 644 file modes, `bin/derekaiping.py` and `bin/healthdash.py` as the only Python, and no `local/` or `tools/`. AppInspect 4.x under Python 3.10 should report 0 failures under both the `cloud` and `private_app` tags. The warnings it still shows are expected: `collections.conf` is present (informational), the two Python files are Python 3 only, the `[outputlookup]` stanza in `commands.conf` overrides a built-in that has no script of its own, and two checks (binary compatibility and symlinks) only run on Linux or through the AppInspect API. Validate Cloud self-service install with AppInspect 4.x:
 
 ```bash
-splunk-appinspect inspect dist/splunk_exec_health-1.7.105.spl --mode precert --included-tags cloud --included-tags private_app
+splunk-appinspect inspect dist/splunk_exec_health-1.7.106.spl --mode precert --included-tags cloud --included-tags private_app
 ```

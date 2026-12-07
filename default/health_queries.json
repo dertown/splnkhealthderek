@@ -13,7 +13,7 @@
    "max_age": 900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "license_daily": {
@@ -30,7 +30,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "live": {
@@ -74,7 +74,7 @@
    "max_age": 1800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "top_indexes": {
@@ -91,7 +91,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "state_counts": {
@@ -132,7 +132,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "host_season": {
@@ -151,7 +151,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "index_season": {
@@ -168,7 +168,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "latency": {
@@ -198,7 +198,7 @@
    "max_age": 1200,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "features": {
@@ -341,7 +341,7 @@
    "max_age": 3900,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "quarantine_daily": {
@@ -466,7 +466,7 @@
    "max_age": 3600,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "topo_focus_trend": {
@@ -529,7 +529,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105",
+   "app_version": "1.7.106",
    "cover_param": "tok_ko_window"
   }
  },
@@ -549,7 +549,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105",
+   "app_version": "1.7.106",
    "cover_param": "tok_ko_window"
   }
  },
@@ -569,7 +569,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105",
+   "app_version": "1.7.106",
    "cover_param": "tok_ko_window"
   }
  },
@@ -589,7 +589,7 @@
    "max_age": 7800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105",
+   "app_version": "1.7.106",
    "cover_param": "tok_ko_window"
   }
  },
@@ -654,7 +654,7 @@
    "max_age": 1800,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "agent_sample": {
@@ -818,7 +818,7 @@
    "max_age": 16200,
    "earliest": "-24h",
    "latest": "now",
-   "app_version": "1.7.105"
+   "app_version": "1.7.106"
   }
  },
  "ko_cleanup": {
@@ -853,7 +853,7 @@
   "write": false
  },
  "alert_ai": {
-  "spl": "| makeresults\n| eval facts=\"$tok_ai_brief$\", stanza=\"default\"\n| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at\n| eval _updated=coalesce(tostring(updated_at), \"0\")\n| eval used_ui=if(_updated=\"0\" OR _updated=\"\", 0, 1)\n| eval mode=if(used_ui=0, \"`exec_health_ai_mode`\", coalesce(mode, \"off\"))\n| eval provider=if(used_ui=0, \"`exec_health_ai_provider`\", coalesce(provider, \"none\"))\n| eval model=if(used_ui=0, \"`exec_health_ai_model`\", coalesce(model, \"none\"))\n| eval endpoint=if(used_ui=0, \"`exec_health_ai_endpoint`\", coalesce(endpoint, \"none\"))\n| eval key_ok=if(isnotnull(api_key) AND api_key!=\"\" AND api_key!=\"none\", 1, 0)\n| where mode=\"provider\" AND provider!=\"none\" AND provider!=\"\" AND key_ok=1 AND len(coalesce(facts, \"\"))>40\n| lookup dq_agent_ai_providers provider OUTPUT default_endpoint\n| eval endpoint=if(endpoint=\"none\" OR isnull(endpoint) OR endpoint=\"\", coalesce(default_endpoint, \"none\"), endpoint)\n| eval endpoint=if(provider=\"anthropic\" AND NOT match(lower(coalesce(endpoint, \"\")), \"anthropic\"), \"https://api.anthropic.com/v1/messages\", endpoint)\n| eval model=if(provider=\"anthropic\" AND (NOT match(lower(coalesce(model, \"\")), \"^claude\") OR lower(coalesce(model, \"\"))=\"claude-opus-4\" OR match(lower(coalesce(model, \"\")), \"^claude-3-\")), \"claude-haiku-5-5\", model)\n| eval ai_brief=\"Role: Splunk IQ alert assistant. A Splunk best-practice monitoring alert fired. Explain the most likely cause and suggest a fix that a Splunk admin applies by hand. Use only the facts. If a value is not in the facts, write not measured. Do not invent host names, indexes, or sourcetypes. When the alert is about data in the wrong index, such as main, a catch-all or last chance index such as lastchanceindex, or an index that does not exist, name each sourcetype and source and give the exact change: the index setting in the inputs.conf stanza on the forwarder, the default index of the HEC token, or a props.conf TRANSFORMS- class with a transforms.conf stanza that sets DEST_KEY = _MetaData:Index and FORMAT = the target index on the first heavy forwarder or indexer that parses the data. Say to create the target index first and to give the roles that search it access. On Splunk Cloud, say which changes are made in Splunk Web (Indexes page, HEC token settings) and which need a private app or the forwarder. For other alerts, give the Splunk setting or capacity change that addresses the cause. Nothing has been changed: do not claim that any change was made. Reply in under 450 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use: Likely cause, Suggested fix, How to confirm, Confidence. Facts: \"+facts+\". Do not request secrets, passwords, or HEC token values.\"\n| eval is_ping=0\n| derekaiping\n| eval status=if(ai_result=\"replied\", \"replied\", \"failed\")\n| eval reply=if(ai_result=\"replied\", ai_reply, \"none\")\n| eval cleanup_error=if(ai_result=\"replied\", \"none\", coalesce(ai_error, \"no reply\"))\n| fields - api_key\n| eval _color_rank=if(status=\"replied\", 3, 1)\n| table status, reply, cleanup_error, provider, model, _color_rank",
+  "spl": "| makeresults\n| eval facts=\"$tok_ai_brief$\", stanza=\"default\"\n| lookup dq_agent_ai_config stanza OUTPUT mode, provider, model, endpoint, api_key, updated_at\n| eval _updated=coalesce(tostring(updated_at), \"0\")\n| eval used_ui=if(_updated=\"0\" OR _updated=\"\", 0, 1)\n| eval mode=if(used_ui=0, \"`exec_health_ai_mode`\", coalesce(mode, \"off\"))\n| eval provider=if(used_ui=0, \"`exec_health_ai_provider`\", coalesce(provider, \"none\"))\n| eval model=if(used_ui=0, \"`exec_health_ai_model`\", coalesce(model, \"none\"))\n| eval endpoint=if(used_ui=0, \"`exec_health_ai_endpoint`\", coalesce(endpoint, \"none\"))\n| eval key_ok=if(isnotnull(api_key) AND api_key!=\"\" AND api_key!=\"none\", 1, 0)\n| where mode=\"provider\" AND provider!=\"none\" AND provider!=\"\" AND key_ok=1 AND len(coalesce(facts, \"\"))>40\n| lookup dq_agent_ai_providers provider OUTPUT default_endpoint\n| eval endpoint=if(endpoint=\"none\" OR isnull(endpoint) OR endpoint=\"\", coalesce(default_endpoint, \"none\"), endpoint)\n| eval endpoint=if(provider=\"anthropic\" AND NOT match(lower(coalesce(endpoint, \"\")), \"anthropic\"), \"https://api.anthropic.com/v1/messages\", endpoint)\n| eval model=if(provider=\"anthropic\" AND (NOT match(lower(coalesce(model, \"\")), \"^claude\") OR lower(coalesce(model, \"\"))=\"claude-opus-4\" OR match(lower(coalesce(model, \"\")), \"^claude-3-\")), \"claude-haiku-5-5\", model)\n| eval ai_brief=\"Role: Splunk IQ alert assistant. A Splunk IQ monitoring alert fired. Explain the most likely cause and suggest a fix that a Splunk admin applies by hand. Use only the facts. If a value is not in the facts, write not measured. Do not invent host names, indexes, or sourcetypes. When the alert is about data in the wrong index, such as main, a catch-all or last chance index such as lastchanceindex, or an index that does not exist, name each sourcetype and source and give the exact change: the index setting in the inputs.conf stanza on the forwarder, the default index of the HEC token, or a props.conf TRANSFORMS- class with a transforms.conf stanza that sets DEST_KEY = _MetaData:Index and FORMAT = the target index on the first heavy forwarder or indexer that parses the data. Say to create the target index first and to give the roles that search it access. On Splunk Cloud, say which changes are made in Splunk Web (Indexes page, HEC token settings) and which need a private app or the forwarder. For other alerts, give the Splunk setting or capacity change that addresses the cause. Nothing has been changed: do not claim that any change was made. Reply in under 450 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use: Likely cause, Suggested fix, How to confirm, Confidence. Facts: \"+facts+\". Do not request secrets, passwords, or HEC token values.\"\n| eval is_ping=0\n| derekaiping\n| eval status=if(ai_result=\"replied\", \"replied\", \"failed\")\n| eval reply=if(ai_result=\"replied\", ai_reply, \"none\")\n| eval cleanup_error=if(ai_result=\"replied\", \"none\", coalesce(ai_error, \"no reply\"))\n| fields - api_key\n| eval _color_rank=if(status=\"replied\", 3, 1)\n| table status, reply, cleanup_error, provider, model, _color_rank",
   "earliest": "0",
   "latest": "now",
   "params": [
@@ -865,15 +865,6 @@
  },
  "alert_main_index": {
   "spl": "| tstats count max(_time) as last_epoch where `exec_health_default_index` by index, sourcetype, host, source\n| search NOT (`exec_health_main_expected`)\n| eval last_seen=strftime(last_epoch, \"%Y-%m-%d %H:%M:%S\")\n| sort 0 -count\n| head 200\n| table index, sourcetype, host, source, count, last_seen",
-  "earliest": "-24h",
-  "latest": "now",
-  "params": [],
-  "count": 200,
-  "timeout": 120,
-  "write": false
- },
- "alert_catchall_index": {
-  "spl": "| tstats count max(_time) as last_epoch where `exec_health_catchall_index` by index, sourcetype, host, source\n| eval last_seen=strftime(last_epoch, \"%Y-%m-%d %H:%M:%S\")\n| sort 0 -count\n| head 200\n| table index, sourcetype, host, source, count, last_seen",
   "earliest": "-24h",
   "latest": "now",
   "params": [],
@@ -899,15 +890,6 @@
   "timeout": 120,
   "write": false
  },
- "alert_skipped_searches": {
-  "spl": "search index=_internal sourcetype=scheduler status=* status!=continued\n| eval skipped=if(status=\"skipped\", 1, 0)\n| eventstats sum(skipped) as all_skipped, count as all_runs\n| eval overall_skipped_pct=round(all_skipped/all_runs*100, 1)\n| where overall_skipped_pct>25 AND skipped=1\n| stats count as skips, max(overall_skipped_pct) as overall_skipped_pct by app, savedsearch_name, reason\n| sort 0 -skips\n| head 50\n| table app, savedsearch_name, reason, skips, overall_skipped_pct",
-  "earliest": "-24h",
-  "latest": "now",
-  "params": [],
-  "count": 200,
-  "timeout": 120,
-  "write": false
- },
  "alert_missing_forwarders": {
   "spl": "search index=_internal source=*metrics.log* group=tcpin_connections\n| eval forwarder=coalesce(hostname, sourceHost, sourceIp)\n| stats max(_time) as last_epoch, latest(fwdType) as fwd_type, latest(version) as version, latest(sourceIp) as source_ip by forwarder\n| eval minutes_silent=round((now()-last_epoch)/60, 0), last_seen=strftime(last_epoch, \"%Y-%m-%d %H:%M:%S\")\n| where minutes_silent>15\n| sort 0 -minutes_silent\n| table forwarder, fwd_type, version, source_ip, last_seen, minutes_silent",
   "earliest": "-24h",
@@ -926,8 +908,17 @@
   "timeout": 120,
   "write": false
  },
- "alert_memory": {
-  "spl": "search index=_introspection sourcetype=splunk_resource_usage component=Hostwide\n| eval mem_used_pct='data.mem_used'/'data.mem'*100\n| stats latest(mem_used_pct) as mem_used_pct, latest(data.mem_used) as mem_used_mb, latest(data.mem) as mem_mb, max(_time) as last_epoch by host\n| eval mem_used_pct=round(mem_used_pct, 1), last_seen=strftime(last_epoch, \"%Y-%m-%d %H:%M:%S\")\n| where mem_used_pct>90\n| sort 0 -mem_used_pct\n| table host, mem_used_pct, mem_used_mb, mem_mb, last_seen",
+ "alert_skipped_searches": {
+  "spl": "search index=_internal sourcetype=scheduler status=* status!=continued\n| eval skipped=if(status=\"skipped\", 1, 0)\n| eventstats sum(skipped) as all_skipped, count as all_runs\n| eval overall_skipped_pct=round(all_skipped/all_runs*100, 1)\n| where overall_skipped_pct>25 AND skipped=1\n| stats count as skips, max(overall_skipped_pct) as overall_skipped_pct by app, savedsearch_name, reason\n| sort 0 -skips\n| head 50\n| table app, savedsearch_name, reason, skips, overall_skipped_pct",
+  "earliest": "-24h",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_area_red": {
+  "spl": "| inputlookup exec_health_cache_areas\n| where status=\"RED\"\n| append [ | inputlookup exec_health_cache_meta where dataset=\"areas\" | eval cache_age_min=round((now()-tonumber(cached_at))/60, 0) | fields cache_age_min ]\n| eventstats max(cache_age_min) as cache_age_min\n| where isnotnull(area) AND cache_age_min<=60\n| table area, status, detail, cache_age_min",
   "earliest": "-15m",
   "latest": "now",
   "params": [],
@@ -935,8 +926,89 @@
   "timeout": 120,
   "write": false
  },
- "alert_disk": {
-  "spl": "search index=_introspection sourcetype=splunk_disk_objects component=Partitions\n| eval used_pct=('data.capacity'-'data.available')/'data.capacity'*100\n| stats latest(used_pct) as used_pct, latest(data.capacity) as capacity_mb, latest(data.available) as available_mb by host, data.mount_point\n| rename data.mount_point as mount_point\n| eval used_pct=round(used_pct, 1)\n| where used_pct>=80\n| sort 0 -used_pct\n| table host, mount_point, used_pct, available_mb, capacity_mb",
+ "alert_index_below_usual": {
+  "spl": "| tstats count as events where index=`exec_health_idx` earliest=-8d@h latest=@h by _time span=1h index\n| eval hour=strftime(_time, \"%H\"), closed=if(_time<relative_time(now(), \"@h\"), 1, 0)\n| eventstats avg(eval(if(closed=1, events, null()))) as typical, stdev(eval(if(closed=1, events, null()))) as spread, count(eval(closed=1)) as samples by index hour\n| where _time>=relative_time(now(), \"-1h@h\") AND _time<relative_time(now(), \"@h\")\n| eval sigma=`exec_health_sigma`\n| eval lower=round(typical-(sigma*coalesce(spread, 0)), 1), typical=round(typical, 1), spread=round(coalesce(spread, 0), 1)\n| eval season_state=case(samples<`exec_health_season_samples`, \"LEARNING\", spread>0 AND events<lower AND typical>10, \"BELOW\", 1=1, \"OK\")\n| where season_state=\"BELOW\"\n| table index, hour, events, typical, lower, samples",
+  "earliest": "-8d@h",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_expected_index_empty": {
+  "spl": "| tstats count where earliest=-1h@h latest=@h [ | inputlookup feed_catalog where kind=\"index\" AND (expected_state=\"active\") | fields index | appendpipe [ | stats count | where count=0 | eval index=\"__no_feed_catalog__\" ] | fields index | format ] by index\n| append [ | inputlookup feed_catalog where kind=\"index\" AND expected_state=\"active\" | fields index | eval count=0 ]\n| stats sum(count) as events by index\n| where events=0 AND index!=\"__no_feed_catalog__\"\n| table index, events",
+  "earliest": "-1h@h",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_heartbeat_quiet": {
+  "spl": "| tstats count where index=_internal earliest=-7d@h latest=now by host _time span=5m\n| sort 0 host _time\n| streamstats current=f window=1 last(_time) as prev_beat by host\n| eval gap_sec=if(isnotnull(prev_beat), _time-prev_beat, null())\n| stats min(_time) as first_bucket, max(_time) as last_bucket, median(gap_sec) as typical_gap, perc95(gap_sec) as p95_gap, count(gap_sec) as samples by host\n| eval history_sec=last_bucket-first_bucket, current_gap=round(now()-last_bucket, 0)\n| eval typical_gap=round(typical_gap, 0), p95_gap=round(p95_gap, 0)\n| eval ready=if(samples>=`exec_health_heartbeat_samples` AND history_sec>=86400, 1, 0)\n| eval bound_sec=if(ready=1, round(max(2*p95_gap, 3*typical_gap), 0), null())\n| eval heartbeat_band=case(ready=0, \"LEARNING\", current_gap>bound_sec, \"QUIET\", 1=1, \"ON PATTERN\")\n| where heartbeat_band=\"QUIET\"\n| eval usual_gap=tostring(typical_gap, \"duration\"), current=tostring(current_gap, \"duration\"), bound=tostring(bound_sec, \"duration\")\n| sort 0 -current_gap\n| table host, usual_gap, current, bound, samples",
+  "earliest": "-7d@h",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_ingest_latency": {
+  "spl": "| tstats count as events, min(_indextime) as first_indexed, max(_indextime) as last_indexed where index=`exec_health_idx` host=* earliest=-15m@m latest=now by host _time span=1m\n| eval lag=last_indexed-(_time+30), early=first_indexed-(_time+60)\n| stats sum(events) as events, avg(lag) as avg_lag, perc95(lag) as p95_lag, max(lag) as max_lag, min(early) as min_lag by host\n| eval avg_lag_sec=round(avg_lag, 1), p95_lag_sec=round(p95_lag, 1), max_lag_sec=round(max_lag, 1)\n| eval latency_state=case(\n    min_lag < -300, \"CLOCK AHEAD\",\n    p95_lag > 3*`exec_health_latency_sec`, \"HIGH\",\n    p95_lag > `exec_health_latency_sec`, \"DELAYED\",\n    1=1, \"OK\")\n| eval _color_rank=case(latency_state=\"HIGH\" OR latency_state=\"CLOCK AHEAD\", 1, latency_state=\"DELAYED\", 2, 1=1, 3)\n| table host, events, avg_lag_sec, p95_lag_sec, max_lag_sec, latency_state, _color_rank\n| sort _color_rank, -p95_lag_sec\n| where latency_state=\"HIGH\" OR latency_state=\"CLOCK AHEAD\"\n| table host, events, avg_lag_sec, p95_lag_sec, max_lag_sec, latency_state",
+  "earliest": "-15m",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_hec_rejects": {
+  "spl": "search `exec_health_hec_handler`\n| rex field=_raw \"token name=(?<token>[^,\\s]+)\"\n| rex field=_raw \"source_IP=(?<source_ip>[^,\\s\\\"]+)\"\n| rex field=_raw \"forwarded_source_IP=\\\"?(?<forwarded_ip>[^,\\\"\\s]+)\"\n| rex field=_raw \"reply=(?<reply>\\d+)\"\n| rex field=_raw \"events_processed=(?<events_processed>\\d+)\"\n| rex field=_raw \"status_message=\\\"(?<status_message>[^\\\"]*)\\\"\"\n| rex field=_raw \"invalid_index='(?<bad_index>[^']+)'\"\n| rex field=_raw \"invalid_sourcetype='(?<bad_sourcetype>[^']+)'\"\n| rex field=_raw \"sourcetype=(?<logged_sourcetype>[^,\\s\\\"]+)\"\n| rex field=_raw \"\\bsource=(?<logged_source>[^,\\s\\\"]+)\"\n| rex field=_raw \"\\bindex=(?<logged_index>[^,\\s\\\"]+)\"\n| eval token=coalesce(token, \"n/a\")\n| eval data_source=coalesce(forwarded_ip, source_ip, \"not logged\")\n| eval splunk_index=coalesce(bad_index, logged_index, \"not logged\")\n| eval sourcetype=coalesce(bad_sourcetype, logged_sourcetype, \"not logged\")\n| eval hec_source=coalesce(logged_source, \"not logged\")\n| eval events_processed=coalesce(events_processed, 0)\n| eval reply_label=case(\n    reply=\"0\", \"Success\",\n    reply=\"1\", \"Token disabled\",\n    reply=\"2\", \"Token is required\",\n    reply=\"3\", \"Invalid authorization\",\n    reply=\"4\", \"Invalid token\",\n    reply=\"5\", \"No data\",\n    reply=\"6\", \"Invalid data format\",\n    reply=\"7\", \"Incorrect index\",\n    reply=\"9\", \"Server is busy\",\n    reply=\"10\", \"Data channel is missing\",\n    reply=\"11\", \"Invalid data channel\",\n    reply=\"12\", \"Event field is required\",\n    reply=\"13\", \"Event field cannot be blank\",\n    reply=\"14\", \"ACK is disabled\",\n    reply=\"15\", \"Error in handling indexed fields\",\n    reply=\"16\", \"Query string authorization is not enabled\",\n    isnotnull(reply), \"reply \".reply,\n    1=1, \"n/a\")\n| lookup hec_token_map token OUTPUT token_name\n| eval token_label=coalesce(token_name, token)\n| where log_level=\"ERROR\" OR log_level=\"WARN\" OR (isnotnull(reply) AND reply!=\"0\")\n| stats count as errors, sum(events_processed) as events_processed, latest(status_message) as status_message by data_source, token_label, splunk_index, sourcetype, hec_source, reply_label\n| eval _color_rank=1\n| sort 0 -errors\n| table data_source, token_label, splunk_index, sourcetype, hec_source, reply_label, errors, events_processed, status_message, _color_rank\n| where reply_label!=\"Server is busy\"\n| table data_source, token_label, splunk_index, sourcetype, reply_label, errors, events_processed, status_message",
+  "earliest": "-15m",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_hec_config_load": {
+  "spl": "search index=_internal sourcetype=splunkd component=HttpInputDataHandler \"Failed to load HEC token configuration\"\n| stats count, max(_time) as last_epoch by host\n| eval last_seen=strftime(last_epoch, \"%Y-%m-%d %H:%M:%S\")\n| sort 0 -count\n| table host, count, last_seen",
+  "earliest": "-24h",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_edge_queue_errors": {
+  "spl": "| mstats max(queue_size_bytes) as queue_size_bytes, max(queue_max_bytes) as queue_max_bytes, rate_sum(export_destination_errors_total) as export_errors_per_sec where `exec_health_edge_mstats` by host\n| eval queue_mb=round(queue_size_bytes/1024/1024, 2)\n| eval queue_fill_pct=if(queue_max_bytes>0, round(queue_size_bytes/queue_max_bytes*100, 1), null())\n| eval export_errors_per_sec=round(coalesce(export_errors_per_sec, 0), 3)\n| eval _color_rank=case(export_errors_per_sec>0 OR queue_fill_pct>=80, 1, queue_fill_pct>=50, 2, 1=1, 3)\n| table host, queue_mb, queue_fill_pct, export_errors_per_sec, _color_rank\n| where export_errors_per_sec>0 OR queue_fill_pct>=80\n| sort 0 -queue_fill_pct\n| table host, queue_mb, queue_fill_pct, export_errors_per_sec",
+  "earliest": "-15m",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_edge_no_output": {
+  "spl": "| mstats rate_sum(processor_events_in_total) as events_in_eps, rate_sum(processor_events_out_total) as events_out_eps, rate_sum(processor_bytes_in_total) as bytes_in_eps, rate_sum(processor_bytes_out_total) as bytes_out_eps where `exec_health_edge_mstats`\n| appendpipe [ stats count | where count=0 | eval events_in_eps=0, events_out_eps=0, bytes_in_eps=0, bytes_out_eps=0 ]\n| fillnull value=0 events_in_eps, events_out_eps, bytes_in_eps, bytes_out_eps\n| eval filter_efficiency_pct=if(events_in_eps>0, round(((events_in_eps-events_out_eps)/events_in_eps)*100, 2), 0)\n| eval events_in_eps=round(events_in_eps, 2), events_out_eps=round(events_out_eps, 2)\n| eval bytes_in_mbps=round(bytes_in_eps/1024/1024, 3)\n| where events_in_eps>0 AND events_out_eps=0\n| table events_in_eps, events_out_eps, bytes_in_mbps",
+  "earliest": "-15m",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_sc4s_quiet": {
+  "spl": "| tstats count, max(_time) as last_epoch where index=`exec_health_idx` `exec_health_sc4s` earliest=-24h latest=now by host, sourcetype\n| eval silent_sec=now()-last_epoch\n| where silent_sec>`exec_health_silence_sec`\n| eval silent_min=round(silent_sec/60, 0), last_seen=strftime(last_epoch, \"%Y-%m-%d %H:%M:%S\")\n| sort 0 -silent_min\n| table host, sourcetype, count, last_seen, silent_min",
+  "earliest": "-24h",
+  "latest": "now",
+  "params": [],
+  "count": 200,
+  "timeout": 120,
+  "write": false
+ },
+ "alert_sc4s_errors": {
+  "spl": "search [ | tstats count where index=`exec_health_sc4s_idx` `exec_health_sc4s` by index sourcetype | fields index sourcetype | appendpipe [ | stats count | where count=0 | eval index=\"__no_sc4s_data__\" ] | fields index sourcetype | format ] `exec_health_sc4s` (error OR warn OR fail OR \"connection refused\" OR hang OR dropped)\n| stats count as issues by host, sourcetype\n| eval _color_rank=if(issues>0, 1, 3)\n| sort 0 -issues\n| table host, sourcetype, issues",
   "earliest": "-60m",
   "latest": "now",
   "params": [],
@@ -944,36 +1016,27 @@
   "timeout": 120,
   "write": false
  },
- "alert_indexer_processor": {
-  "spl": "| rest splunk_server=* /services/server/introspection/indexer\n| eval status=lower(coalesce(status, \"unknown\"))\n| where status!=\"normal\"\n| table splunk_server, status, reason",
-  "earliest": "-15m",
+ "alert_feed_quiet": {
+  "spl": "| tstats count max(_time) as last_epoch min(_time) as first_epoch where earliest=-30d@d latest=now [ | inputlookup feed_catalog where kind=\"index\" AND (expected_state=\"active\" OR expected_state=\"catchall\" OR expected_state=\"disabled_expected\") | fields index | appendpipe [ | stats count | where count=0 | eval index=\"__no_feed_catalog__\" ] | fields index | format ] by index sourcetype source\n| lookup feed_catalog index OUTPUT expected_sourcetype expected_state min_silence_minutes notes\n| where isnotnull(expected_state) AND expected_state!=\"\"\n| append [\n    | inputlookup feed_catalog where kind=\"index\"\n    | where expected_state=\"active\" OR expected_state=\"catchall\" OR expected_state=\"disabled_expected\"\n    | eval is_stub=1\n    | table index is_stub\n]\n| eventstats count as n by index\n| where NOT (n>1 AND is_stub=1)\n| eventstats max(last_epoch) as index_last by index\n| lookup feed_catalog index OUTPUT expected_sourcetype expected_state min_silence_minutes notes\n| eval thr=tonumber(min_silence_minutes)\n| eval silent_min=if(isnotnull(last_epoch), round((now()-last_epoch)/60), null())\n| eval index_silent_min=if(isnotnull(index_last), round((now()-index_last)/60), null())\n| eval status=case(expected_state=\"catchall\", \"In the catch-all\", isnull(last_epoch), \"No events in 30 days\", expected_state=\"disabled_expected\", \"Turned off on purpose\", isnotnull(thr) AND index_silent_min>thr, \"Gone quiet\", isnotnull(thr) AND silent_min>thr, \"Source gone quiet\", expected_sourcetype!=\"\" AND sourcetype!=expected_sourcetype, \"Wrong sourcetype\", isnotnull(first_epoch) AND first_epoch>relative_time(now(), \"-7d\"), \"New this week\", 1=1, \"Healthy\")\n| eval last_event=strftime(last_epoch, \"%F %T\"), first_event=strftime(first_epoch, \"%F %T\")\n| eval _color_rank=case(status=\"Gone quiet\" OR status=\"No events in 30 days\" OR status=\"Wrong sourcetype\", 1, status=\"Source gone quiet\" OR status=\"New this week\" OR status=\"In the catch-all\", 2, 1=1, 3)\n| table index sourcetype source status last_event silent_min expected_sourcetype thr count first_event notes _color_rank\n| sort _color_rank index -count\n| where status=\"Gone quiet\" OR status=\"Source gone quiet\" OR status=\"No events in 30 days\"\n| table index, sourcetype, source, status, last_event, silent_min, thr, expected_sourcetype, count, notes",
+  "earliest": "-30d@d",
   "latest": "now",
   "params": [],
   "count": 200,
   "timeout": 120,
   "write": false
  },
- "alert_search_peer": {
-  "spl": "| rest splunk_server=local count=0 /services/search/distributed/peers\n| where status!=\"Up\"\n| table title, peerName, status, version, server_roles",
-  "earliest": "-15m",
+ "alert_feed_wrong_sourcetype": {
+  "spl": "| tstats count max(_time) as last_epoch min(_time) as first_epoch where earliest=-30d@d latest=now [ | inputlookup feed_catalog where kind=\"index\" AND (expected_state=\"active\" OR expected_state=\"catchall\" OR expected_state=\"disabled_expected\") | fields index | appendpipe [ | stats count | where count=0 | eval index=\"__no_feed_catalog__\" ] | fields index | format ] by index sourcetype source\n| lookup feed_catalog index OUTPUT expected_sourcetype expected_state min_silence_minutes notes\n| where isnotnull(expected_state) AND expected_state!=\"\"\n| append [\n    | inputlookup feed_catalog where kind=\"index\"\n    | where expected_state=\"active\" OR expected_state=\"catchall\" OR expected_state=\"disabled_expected\"\n    | eval is_stub=1\n    | table index is_stub\n]\n| eventstats count as n by index\n| where NOT (n>1 AND is_stub=1)\n| eventstats max(last_epoch) as index_last by index\n| lookup feed_catalog index OUTPUT expected_sourcetype expected_state min_silence_minutes notes\n| eval thr=tonumber(min_silence_minutes)\n| eval silent_min=if(isnotnull(last_epoch), round((now()-last_epoch)/60), null())\n| eval index_silent_min=if(isnotnull(index_last), round((now()-index_last)/60), null())\n| eval status=case(expected_state=\"catchall\", \"In the catch-all\", isnull(last_epoch), \"No events in 30 days\", expected_state=\"disabled_expected\", \"Turned off on purpose\", isnotnull(thr) AND index_silent_min>thr, \"Gone quiet\", isnotnull(thr) AND silent_min>thr, \"Source gone quiet\", expected_sourcetype!=\"\" AND sourcetype!=expected_sourcetype, \"Wrong sourcetype\", isnotnull(first_epoch) AND first_epoch>relative_time(now(), \"-7d\"), \"New this week\", 1=1, \"Healthy\")\n| eval last_event=strftime(last_epoch, \"%F %T\"), first_event=strftime(first_epoch, \"%F %T\")\n| eval _color_rank=case(status=\"Gone quiet\" OR status=\"No events in 30 days\" OR status=\"Wrong sourcetype\", 1, status=\"Source gone quiet\" OR status=\"New this week\" OR status=\"In the catch-all\", 2, 1=1, 3)\n| table index sourcetype source status last_event silent_min expected_sourcetype thr count first_event notes _color_rank\n| sort _color_rank index -count\n| where status=\"Wrong sourcetype\"\n| table index, sourcetype, source, status, last_event, silent_min, thr, expected_sourcetype, count, notes",
+  "earliest": "-30d@d",
   "latest": "now",
   "params": [],
   "count": 200,
   "timeout": 120,
   "write": false
  },
- "alert_license_quota": {
-  "spl": "search `exec_health_license_usage`\n| stats sum(b) as bytes\n| eval used_gb=round(bytes/1024/1024/1024, 2), quota_gb=`exec_health_license_quota_gb`\n| where quota_gb>0\n| eval used_pct=round(used_gb/quota_gb*100, 1)\n| where used_pct>=90\n| table used_gb, quota_gb, used_pct",
-  "earliest": "@d",
-  "latest": "now",
-  "params": [],
-  "count": 200,
-  "timeout": 120,
-  "write": false
- },
- "alert_license_expiry": {
-  "spl": "| rest splunk_server=local count=0 /services/licenser/licenses\n| eval expires_in_days=round((expiration_time-now())/86400, 1), expires=strftime(expiration_time, \"%Y-%m-%d\")\n| where status=\"EXPIRED\" OR expires_in_days<=14\n| sort 0 expires_in_days\n| table label, type, status, expires, expires_in_days",
-  "earliest": "-15m",
+ "alert_cache_missed": {
+  "spl": "search index=_internal sourcetype=scheduler app=splunk_exec_health (savedsearch_name=\"Exec Health Cache - *\" OR savedsearch_name=\"Exec Health Setup - *\") status=* status!=success status!=continued status!=delegated_remote status!=delegated_remote_completion\n| stats count as runs, max(_time) as last_epoch, latest(reason) as reason by savedsearch_name, status\n| eval last_seen=strftime(last_epoch, \"%Y-%m-%d %H:%M:%S\")\n| sort 0 -runs\n| table savedsearch_name, status, runs, reason, last_seen",
+  "earliest": "-4h",
   "latest": "now",
   "params": [],
   "count": 200,

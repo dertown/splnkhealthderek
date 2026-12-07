@@ -418,11 +418,11 @@ def check_savedsearches() -> dict:
             warn("savedsearches.conf", f"[{stanza}] ships enabled; README says alerts ship disabled")
         if keys.get("action.email") not in (None, "0"):
             warn("savedsearches.conf", f"[{stanza}] ships with an email action")
-        # Best-practice alerts (Alerts page) must ship off. Self-heal only acts on
+        # Alerts-page alerts must ship off. Self-heal only acts on
         # searches shipped with enableSched = 1, so it never turns them on.
         if stanza.startswith("Exec Health Alert - ") and (
                 keys.get("enableSched") != "0" or keys.get("action.email") != "0"):
-            err("savedsearches.conf", f"[{stanza}] best-practice alerts must ship with enableSched = 0 and action.email = 0")
+            err("savedsearches.conf", f"[{stanza}] Alerts-page alerts must ship with enableSched = 0 and action.email = 0")
         if "search" not in keys:
             err("savedsearches.conf", f"[{stanza}] has no search")
     return conf
@@ -807,7 +807,9 @@ def check_cache_version(app_conf: dict, saved: dict) -> None:
             err("health_queries.json", f"{name} cache app_version {cache.get('app_version')!r} must be {version!r}")
     for stanza, keys in saved.items():
         search = keys.get("search", "")
-        if "exec_health_cache_meta" in search and f'app_version="{version}"' not in search:
+        # Only a search that writes the meta record stamps the version; one that
+        # only reads it (the RED-area alert checks cache age) has nothing to stamp.
+        if re.search(r"outputlookup[^|]*exec_health_cache_meta", search) and f'app_version="{version}"' not in search:
             err(f"savedsearches.conf [{stanza}]", "cache meta record must carry app_version")
 
 
