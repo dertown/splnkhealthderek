@@ -17,7 +17,7 @@ Inside the app, **Help → README** is the operator guide and **Help → About**
 | **HEC Token Performance** | Events per HEC token, 1-hour rolling window, flag if a ~100 eps token sits at 0 for 5+ minutes. Handler errors list the client, token, index, and sourcetype. A flow shows client → HEC token → index, with the sourcetype on the index step. Also lists HEC token configuration load failures, line-breaking truncation, and timestamp parse warnings |
 | **SC4S Syslog & Edge/Ingest Processors** | Events per syslog source, Edge Processor in vs out, filter efficiency, dropped / queue metrics |
 | **Knowledge objects** | A simple inventory of dashboards, apps, macros, and lookup files on this search head. App names fill the filter as soon as the page opens; tick the apps you want to view. Ask AI to clean up sends unused counts to the saved AI provider for disable suggestions and an estimated search-head savings range (estimates, not measurements). Disable turns off a dashboard, app, or macro after you confirm. Lookup files cannot be disabled |
-| **Data Topology** | The map opens as a summary: site (a shared domain, or an IPv4 /16) → ingestion path → sourcetype family → index. The busiest eight of each are named, and the rest is one Other node whose count still includes that tail. Hover a node to light its path through the map. Click a site, path, family, or index to open the hosts and sourcetypes inside it. Windows stays one family on the summary. Opening it lists the sourcetypes in the index; WinEventLog and XmlWinEventLog are split by the event-log channel in the source. Click Overview to return. Feeds you expect are a list in `lookups/feed_catalog.csv`: gone quiet, wrong sourcetype, and sources new this week. A catch-all index is any row whose state is catchall. The starting names are quarantine, lastchance, and main. Delete the ones this stack does not use. Click a host for its first/latest event and its own 24h trend (liveness stays on Host Heartbeat) |
+| **Data Topology** | The map opens as a summary: site (a shared domain, or an IPv4 /16) → ingestion path → sourcetype family → index. The busiest eight of each are named, and the rest is one Other node whose count still includes that tail. Hover a node to light its path through the map. Click a site, path, family, or index to open the hosts and sourcetypes inside it. Windows stays one family on the summary. Opening it lists the sourcetypes in the index; WinEventLog and XmlWinEventLog are split by the event-log channel in the source. Click Overview to return. Feeds you expect are the `feed_catalog` lookup, kept in KV Store (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)): gone quiet, wrong sourcetype, and sources new this week. A catch-all index is any row whose state is catchall. The starting names are quarantine, lastchance, and main. Delete the ones this stack does not use. Click a host for its first/latest event and its own 24h trend (liveness stays on Host Heartbeat) |
 | **Derek+ Data Quality Agent** | Agentic loop over health tiles and learned ingest bounds (instance features, silent hosts, each host's heartbeat gap, same-hour ingest, search CPU, HEC, SC4S, Edge). A host still on its usual heartbeat whose hour is below that hour's level is a stopped input. When an AI provider is saved, it also checks the sample config and the fix check. If the suggestion is to open a Splunk support ticket, Generate fills a ticket you can copy. A human must click APPROVE or DISMISS before anything is recorded. Nothing is applied, and no ticket is filed. |
 | **Reports** | Timestamped HTML report: one compilation of the statistics collected across the health pages, or a targeted report for a single dashboard, including Knowledge objects. Tick apps to limit that section. Indexed events are listed by the index being written, with events per second, hosts, and sourcetypes |
 | **AI provider setup** | Set AI provider, model, and key in the UI, then SAVE to the search-head config lookup |
@@ -109,6 +109,7 @@ Every page runs its searches as the signed-in user through the REST endpoint `/d
 | Open the pages and read every panel | everyone (`read : [ * ]`) | `search`, `rest_properties_get`, and read access to `_internal`, `_introspection` and `_metrics` |
 | Edit this app's views and other objects with no stanza of their own | `admin`, `power`, `sc_admin` | — |
 | Edit saved searches, macros, lookups and transforms | `admin`, `sc_admin` | — |
+| Edit the feed list and HEC token names (`exec_health_feed_catalog`, `exec_health_hec_token_map`) | write: `admin`, `sc_admin` | — |
 | Record APPROVE / DISMISS (`dq_agent_approvals`) and AI suggestions (`dq_agent_ai_suggestions`) | write: `admin`, `sc_admin` | — |
 | See or change the AI provider settings (`dq_agent_ai_config`) | `admin`, `sc_admin` only | — |
 | Run `derekaiping` (AI connection test, ASK, ticket, cleanup advice) | `admin`, `sc_admin` only | `list_storage_passwords` |
@@ -132,7 +133,7 @@ index=_internal sourcetype=splunkd "healthdash"
 
 ## Enable alerts
 
-Health alerts ship with `enableSched = 0` and **no email action**. That is intentional: this app must not send mail until you decide it should. The **Exec Health Cache - …** searches are the exception: they ship scheduled because they only refresh this app's KV Store caches and never alert (see [Result caches](#result-caches-large-estates)).
+Health alerts ship with `enableSched = 0` and **no email action**. That is intentional: this app must not send mail until you decide it should. The **Exec Health Cache - …** searches are the exception: they ship scheduled because they only refresh this app's KV Store caches and never alert (see [Result caches](#result-caches-large-estates)). So does **Exec Health Setup - Add starter feed catalog rows**, which fills the feed list once after install and then writes nothing (see [Edit the feed list and HEC token names](#edit-the-feed-list-and-hec-token-names)).
 
 1. **Settings > Searches, reports, and alerts** (filter to this app).
 2. Enable the core alerts after you have confirmed the searches return expected rows on your stack. Or use **Self-heal** on Host Heartbeat (below), which turns them on for you after a confirmed click.
@@ -230,7 +231,42 @@ Override these macros in **Settings > Advanced search > Search macros** (or `loc
 | `exec_health_ai_endpoint` | `none` | Provider URL; Cisco/Azure must be set |
 | `exec_health_ai_inbox` | `_internal` unconfigured sourcetype | Legacy (unused; replies are stored with the request) |
 
-Map HEC token input names to display names in `lookups/hec_token_map.csv`. Columns are `token,token_name,owner`, where `token` is the HEC input name exactly as it appears in `data.token_name` — never the HEC token secret.
+## Edit the feed list and HEC token names
+
+Both lists are KV Store lookups, so an app upgrade keeps your rows. Admins (`admin`, `sc_admin`) can change them; everyone can read them.
+
+| Lookup | Collection | Columns |
+| --- | --- | --- |
+| `feed_catalog` | `exec_health_feed_catalog` | `kind` (always `index`), `index`, `expected_sourcetype`, `expected_state` (`active`, `catchall` or `disabled_expected`), `min_silence_minutes`, `notes` |
+| `hec_token_map` | `exec_health_hec_token_map` | `token` (the HEC input name exactly as in `data.token_name`, never the token secret), `token_name`, `owner` |
+
+Edit them with the Splunk App for Lookup File Editing, or with a search. Add or change a feed (using `kind:index` as the key replaces that index's row):
+
+```
+| makeresults
+| eval _key="index:firewall", kind="index", index="firewall", expected_sourcetype="pan:traffic", expected_state="active", min_silence_minutes="30", notes="Perimeter firewalls"
+| fields - _time
+| outputlookup append=true key_field=_key feed_catalog
+```
+
+Remove a feed:
+
+```
+| inputlookup feed_catalog | where NOT (kind="index" AND index="firewall") | outputlookup feed_catalog
+```
+
+Name a HEC token:
+
+```
+| makeresults
+| eval _key="my_hec_input", token="my_hec_input", token_name="Payments app", owner="payments team"
+| fields - _time
+| outputlookup append=true key_field=_key hec_token_map
+```
+
+**Starter rows.** After install, the scheduled search *Exec Health Setup - Add starter feed catalog rows* copies the starter rows from `lookups/feed_catalog_seed.csv` (an example feed and the catch-all indexes quarantine, lastchance and main) into the feed list once. It runs at startup and then hourly at :27; run it by hand to fill the list right away. It also writes a row with `kind="marker"` that no panel shows. While that row exists, the search writes nothing, so it never touches your edits. Delete the marker only if you want the starter rows back.
+
+**Upgrading from 1.7.100 or earlier.** These lists used to be `lookups/feed_catalog.csv` and `lookups/hec_token_map.csv`, which every upgrade replaced. Add your feeds and token names again with the searches above; after that, upgrades keep them.
 
 ## Heartbeat vs data
 

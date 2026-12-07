@@ -270,7 +270,7 @@
   Health.query('feed_catalog').then(function (feedRows) {
     if (!feedRows.length) {
       document.getElementById('feedStats').innerHTML = '';
-      document.getElementById('feeds').innerHTML = '<p class="note">No feeds in the list yet. In lookups/feed_catalog.csv, add a row, set the state to active, and name the index and sourcetype you expect.</p>';
+      document.getElementById('feeds').innerHTML = '<p class="note">No feeds in the list yet. In the feed_catalog lookup (KV Store; the README shows how), add a row, set the state to active, and name the index and sourcetype you expect.</p>';
       return;
     }
     Health.stats(document.getElementById('feedStats'), [

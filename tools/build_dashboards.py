@@ -1763,7 +1763,8 @@ SAVED_SEARCHES = [
 
 def render_savedsearches() -> str:
     out = [SS_HEADER.rstrip("\n")]
-    searches = [(s, SS_COMMON) for s in SAVED_SEARCHES] + [(s, CACHE_COMMON) for s in CACHE_SAVED_SEARCHES]
+    searches = ([(s, SS_COMMON) for s in SAVED_SEARCHES] + [(s, CACHE_COMMON) for s in CACHE_SAVED_SEARCHES]
+                + [(s, CACHE_COMMON) for s in SETUP_SAVED_SEARCHES])
     for (name, search, description, specific), common in searches:
         lines = [ln.rstrip() for ln in search.strip().splitlines() if ln.strip()]
         body = " \\\n".join(lines)
@@ -1777,7 +1778,7 @@ def render_savedsearches() -> str:
     return "\n".join(out) + "\n"
 
 
-# Indexes named in lookups/feed_catalog.csv. An empty catalog searches a name that
+# Indexes named in the feed_catalog KV collection. An empty catalog searches a name that
 # matches nothing, so these panels never fall through to every index.
 def _catalog_indexes(state_clause: str) -> str:
     return (
@@ -2300,6 +2301,43 @@ CACHE_COMMON = [
     ("request.ui_dispatch_view", "search"),
     ("display.general.type", "statistics"),
     ("display.page.search.tab", "statistics"),
+]
+
+# The feed catalog lives in KV Store so upgrades keep admin edits. KV Store cannot
+# ship rows, so this search copies the starter rows in lookups/feed_catalog_seed.csv
+# once, with a marker row (kind="marker", ignored by every panel) recording that it
+# ran. It writes nothing while the marker exists. Deleting the marker brings back
+# the starter rows; their fixed keys mean edited starter rows are reset, not
+# duplicated.
+SETUP_SS_PREFIX = "Exec Health Setup - "
+SS_FEED_SEED = r"""
+| inputlookup feed_catalog_seed
+| eval _key=kind.":".index
+| append [
+    | makeresults
+    | eval _key="starter_rows_added", kind="marker", index="", expected_sourcetype="", expected_state="", min_silence_minutes="", notes="Starter rows were added on ".strftime(now(), "%F").". Keep this row. If it is deleted, the starter rows come back within the hour."
+    | fields - _time
+]
+| eval starter_done=[ | inputlookup feed_catalog where kind="marker" | stats count | eval count=if(count>0, 1, 0) | return $count ]
+| where starter_done=0
+| table _key, kind, index, expected_sourcetype, expected_state, min_silence_minutes, notes
+| outputlookup append=true key_field=_key feed_catalog
+"""
+
+SETUP_SAVED_SEARCHES = [
+    (
+        SETUP_SS_PREFIX + "Add starter feed catalog rows",
+        SS_FEED_SEED,
+        "Copies the starter rows (an example feed and the catch-all indexes) into the feed_catalog KV Store collection once, after install. "
+        "Does nothing while the marker row it writes is present, so it never changes rows an admin added or edited. Never alerts.",
+        [
+            ("enableSched", "1"),
+            ("cron_schedule", "27 * * * *"),
+            ("run_on_startup", "1"),
+            ("dispatch.earliest_time", "-1m"),
+            ("dispatch.latest_time", "now"),
+        ],
+    ),
 ]
 
 CACHE_COLLECTIONS = {CACHE_META: CACHE_META_FIELDS}

@@ -36,7 +36,7 @@
   <div class="section"><h2 class="section-title" data-help="Which forwarder is connected to which indexer, from the tcpin connection logs.">Forwarder → indexer (tcpin)</h2><div id="tcpin"></div></div>
   <div class="section">
     <h2 class="section-title" data-help="The last 30 days against the feeds you listed. Gone quiet means nothing arrived within the minutes you set. Wrong sourcetype means the data arrived under a different sourcetype than the one you named. New this week means that source was first seen in the last 7 days. A row marked turned off on purpose is listed and is not counted.">Feeds you expect</h2>
-    <p class="note">The last 30 days, compared with the list in lookups/feed_catalog.csv. Copy a row for each feed. Name the index, the sourcetype you expect, and how many minutes of silence count as a problem. Gone quiet means nothing arrived in that time. Wrong sourcetype means the data arrived, but not as the sourcetype you named. New this week means that source was first seen in the last 7 days. A row you mark as turned off on purpose stays on the list and is not counted.</p>
+    <p class="note">The last 30 days, compared with the feed list (the feed_catalog lookup, kept in KV Store so upgrades keep it; the README shows how to edit it). Add a row for each feed. Name the index, the sourcetype you expect, and how many minutes of silence count as a problem. Gone quiet means nothing arrived in that time. Wrong sourcetype means the data arrived, but not as the sourcetype you named. New this week means that source was first seen in the last 7 days. A row you mark as turned off on purpose stays on the list and is not counted.</p>
     <div class="stats-row" id="feedStats"></div>
     <div id="feeds"></div>
   </div>
