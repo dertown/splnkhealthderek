@@ -653,6 +653,21 @@ def index_season_findings() -> str:
 """
 
 
+# The SC4S error panels must read raw events, which is costly on index=*. tstats
+# (index metadata only) first finds the index/sourcetype pairs where SC4S or syslog
+# data landed in the same window, and the raw search reads only those. No SC4S data
+# searches a name that matches nothing, so it never falls back to every index.
+# exec_health_sc4s_idx stays the outer bound an admin can narrow further.
+def sc4s_scope(earliest: str = "") -> str:
+    window = f" earliest={earliest} latest=now" if earliest else ""
+    return (
+        "[ | tstats count where index=`exec_health_sc4s_idx` `exec_health_sc4s`" + window
+        + " by index sourcetype | fields index sourcetype"
+        + ' | appendpipe [ | stats count | where count=0 | eval index="__no_sc4s_data__" ]'
+        + " | fields index sourcetype | format ]"
+    )
+
+
 def dq_agent_findings_core() -> str:
     """Diagnose Splunk Health traffic lights vs learned baselines.
 
@@ -751,7 +766,10 @@ def dq_agent_findings_core() -> str:
     | table issue, severity, entity, evidence, suggested_fix, fix_type, proposed_config, action
 ]
 | append [
-    search index=`exec_health_sc4s_idx` `exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped) earliest=-15m
+    search """
+        + sc4s_scope("-15m")
+        + " "
+        + r"""`exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped) earliest=-15m
     | stats count as sc4s_issues, dc(sourcetype) as sourcetypes by host
     | where sc4s_issues>0
     | eval issue="SC4S / syslog errors in the last 15 minutes", severity="RED", entity=host, evidence="issues="+tostring(sc4s_issues)+", sourcetypes="+tostring(sourcetypes), suggested_fix="Check the collector process, destination port, TLS, and that the destination index exists. Use this app's SC4S view for the time series.", fix_type="runbook_sc4s", proposed_config="none — human repairs the syslog collector", action="Review"
@@ -1201,12 +1219,11 @@ Q_SC4S_HOSTS = r"""
 | eval _color_rank=3
 """.strip()
 
-Q_SC4S_ERRORS = r"""
-search index=`exec_health_sc4s_idx` `exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped)
+Q_SC4S_ERRORS = ("search " + sc4s_scope() + r""" `exec_health_sc4s` (error OR warn OR fail OR "connection refused" OR hang OR dropped)
 | stats count as issues by host, sourcetype
 | eval _color_rank=if(issues>0, 1, 3)
 | sort 0 -issues
-""".strip()
+""").strip()
 
 Q_EDGE_THROUGHPUT = r"""
 | mstats rate_sum(processor_events_in_total) as events_in_eps, rate_sum(processor_events_out_total) as events_out_eps, rate_sum(processor_bytes_in_total) as bytes_in_eps, rate_sum(processor_bytes_out_total) as bytes_out_eps where `exec_health_edge_mstats` by host span=5m

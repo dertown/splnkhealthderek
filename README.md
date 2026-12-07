@@ -45,7 +45,7 @@ The app does not use cluster-manager REST, SHC captain REST, modular inputs, `in
 | HEC throughput | `_introspection` `sourcetype=http_event_collector_metrics` `data.series=http_event_collector_token` | event search |
 | HEC request failures | `_internal` `component=HttpInputDataHandler` (`token name=`) | event search |
 | Edge Processor | `_metrics` (`processor_events_in_total` and related counters) | `mstats rate_sum` |
-| SC4S / syslog | macros `exec_health_idx` / `exec_health_sc4s_idx` | `tstats` + optional event search |
+| SC4S / syslog | macros `exec_health_idx` / `exec_health_sc4s_idx` | `tstats`, then an event search over only the indexes and sourcetypes where `tstats` found SC4S data |
 | Knowledge objects | REST `data/ui/views`, `apps/local`, `admin/macros`, `data/lookup-table-files`; last used from `_internal` UI access and `sourcetype=scheduler` | `rest` + event search |
 
 The viewing role needs search access to `_internal`, `_audit`, and `_introspection` (HEC per-token metrics live in `_introspection`). The ingestion-path map also reads `_dsphonehome`, `_dsclient`, and `_dsappevent`, which exist on Splunk Enterprise 9.2+ deployment servers; if they are absent, the map still works and simply has no deployment-client evidence. Add `_metrics` if you use Edge Processor. On Splunk Cloud, `sc_admin` has this by default; grant those indexes to other roles that should open the app.
@@ -98,7 +98,7 @@ Grant the viewing role:
 - Capabilities: `search`, `rest_properties_get` (standard for power / sc_admin)
 - To save the AI provider key or use the AI provider: `list_storage_passwords` (sc_admin and admin have it). See [Optional AI provider](#optional-ai-provider).
 
-On Cloud, override `exec_health_idx` and `exec_health_sc4s_idx` if `index=*` is too broad for your workload limits.
+Both index macros default to `*`, and that is safe on Cloud: `exec_health_idx` feeds only `tstats`, and the SC4S error search reads raw events only where `tstats` found SC4S data. Override them only if your role must not see some indexes, or to exclude indexes from every panel.
 
 ### Roles and capabilities
 
@@ -213,8 +213,8 @@ Override these macros in **Settings > Advanced search > Search macros** (or `loc
 
 | Macro | Default | Meaning |
 | --- | --- | --- |
-| `exec_health_idx` | `*` | Index glob for `tstats` |
-| `exec_health_sc4s_idx` | `*` | Index glob for SC4S error event searches |
+| `exec_health_idx` | `*` | Index glob for the `tstats` panels. They read index metadata, not raw events, so `*` is cheap and counts every host |
+| `exec_health_sc4s_idx` | `*` | Outer bound for the SC4S error searches. They read raw events only in the index and sourcetype pairs where `tstats` found SC4S or syslog data in the same window |
 | `exec_health_sigma` | `2` | Stdevs below host mean → ALERT |
 | `exec_health_silence_sec` | `3600` | Seconds without data → DATA SILENT |
 | `exec_health_latency_sec` | `300` | p95 index lag (seconds) before a host is DELAYED; HIGH at 3× |
@@ -294,7 +294,7 @@ Edge tiles use `mstats rate_sum` against the Edge Processor counters in `_metric
 - Prefer `tstats` / `mstats` over raw event scans. Ingestion latency on Host Heartbeat now reads `tstats` per host per minute (`min`/`max` of `_indextime`) instead of every raw event in the last 15 minutes, so each figure is within about 30 seconds of the per-event value.
 - License GB/day reads `license_usage.log`, which is already summarized.
 - Pages do not auto-refresh. Each search runs once per page load, and sections that need the same search share one request.
-- Narrow `exec_health_idx` if `index=*` is too wide (recommended on Splunk Cloud).
+- Narrow `exec_health_idx` only to exclude indexes from every panel; `tstats` over `*` reads metadata, not raw events.
 
 ### Result caches (large estates)
 
