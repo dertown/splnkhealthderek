@@ -1668,7 +1668,7 @@ Q_DQ_AI_REPLIES = r"""
 """
 
 
-APP_VERSION = "1.7.102"
+APP_VERSION = "1.7.103"
 
 
 # ---------------------------------------------------------------------------
@@ -1799,9 +1799,334 @@ SAVED_SEARCHES = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Best-practice alerts (Alerts page). Each one comes from a Splunk documentation
+# page, named in "doc" and shown on the page. "threshold" says which values the
+# page states and which are this app's own choice. They ship disabled
+# (enableSched = 0, no email) like the Exec Health alerts above. Their names start
+# "Exec Health Alert - ", not "Exec Health - ", so Self-heal never turns them on.
+# ---------------------------------------------------------------------------
+
+ALERT_PREFIX = "Exec Health Alert - "
+
+DOC_PLATFORM = ("Splunk Enterprise Monitoring: Enable and configure platform alerts",
+                "https://help.splunk.com/en/splunk-enterprise/administer/monitor/10.4/configure-the-monitoring-console/enable-and-configure-platform-alerts")
+DOC_FORWARDERS = ("Splunk Enterprise Monitoring Console reference: Forwarders",
+                  "https://help.splunk.com/en/splunk-enterprise/administer/monitor/10.4/monitoring-console-dashboard-reference/forwarders")
+DOC_DATA_QUALITY = ("Splunk Enterprise Monitoring Console reference: Indexing: Inputs: Data Quality",
+                    "https://help.splunk.com/en/splunk-enterprise/administer/monitor/10.4/monitoring-console-dashboard-reference/indexing-inputs-data-quality")
+DOC_CLOUD_HEALTH = ("Splunk Cloud Platform Admin Manual: Use the Health dashboard",
+                    "https://help.splunk.com/en/splunk-cloud-platform/administer/admin-manual/10.7/monitor-your-splunk-cloud-platform-deployment/use-the-health-dashboard")
+DOC_HEALTH_REPORT = ("Splunk Cloud Platform Admin Manual: Monitor your deployment with the splunkd health report",
+                     "https://help.splunk.com/en/splunk-cloud-platform/administer/admin-manual/10.7/monitor-your-splunk-cloud-platform-deployment/monitor-your-deployment-with-the-splunkd-health-report")
+DOC_CUSTOM_INDEXES = ("Splunk Enterprise Managing Indexers: Create custom indexes",
+                      "https://help.splunk.com/en/splunk-enterprise/administer/manage-indexers-and-indexer-clusters/10.4/manage-indexes/create-custom-indexes")
+DOC_INDEXES_CONF = ("Splunk Enterprise Admin Manual: indexes.conf (lastChanceIndex)",
+                    "https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.0/configuration-file-reference/10.0.12-configuration-file-reference/indexes.conf")
+DOC_CLOUD_INDEXES = ("Splunk Cloud Platform Admin Manual: Manage Splunk Cloud Platform indexes",
+                     "https://help.splunk.com/en/splunk-cloud-platform/administer/admin-manual/10.7/manage-your-indexes-and-data-in-splunk-cloud-platform/manage-splunk-cloud-platform-indexes")
+DOC_COMMUNITY_LASTCHANCE = ("Splunk Community: Lastchance index troubleshooting",
+                            "https://community.splunk.com/t5/Getting-Data-In/Lastchance-index-troubleshooting/td-p/712364")
+
+# A row per event source, newest first. Shared by the main and catch-all index alerts.
+_INDEX_ROWS = r"""| eval last_seen=strftime(last_epoch, "%Y-%m-%d %H:%M:%S")
+| sort 0 -count
+| head 200
+| table index, sourcetype, host, source, count, last_seen"""
+
+ALERT_MAIN_INDEX = r"""| tstats count max(_time) as last_epoch where `exec_health_default_index` by index, sourcetype, host, source
+| search NOT (`exec_health_main_expected`)
+""" + _INDEX_ROWS
+
+ALERT_CATCHALL_INDEX = r"""| tstats count max(_time) as last_epoch where `exec_health_catchall_index` by index, sourcetype, host, source
+""" + _INDEX_ROWS
+
+ALERT_MISSING_INDEX = r"""search index=_internal sourcetype=splunkd "unconfigured/disabled/deleted index"
+| rex "index=(?<target_index>[^\s,]+)"
+| rex "source=\"(?:source::)?(?<data_source>[^\"]*)\""
+| rex "host=\"(?:host::)?(?<data_host>[^\"]*)\""
+| rex "sourcetype=\"(?:sourcetype::)?(?<data_sourcetype>[^\"]*)\""
+| stats count, max(_time) as last_epoch, values(host) as reported_by by target_index, data_sourcetype, data_host, data_source
+| eval last_seen=strftime(last_epoch, "%Y-%m-%d %H:%M:%S")
+| sort 0 -count
+| head 200
+| table target_index, data_sourcetype, data_host, data_source, count, last_seen, reported_by"""
+
+ALERT_DATA_QUALITY = r"""search index=_internal sourcetype=splunkd (component=LineBreakingProcessor OR component=DateParserVerbose OR component=AggregatorMiningProcessor) (log_level=WARN OR log_level=ERROR)
+| rex "data_source=\"(?<data_source>[^\"]*)\""
+| rex "data_host=\"(?<data_host>[^\"]*)\""
+| rex "data_sourcetype=\"(?<data_sourcetype>[^\"]*)\""
+| rex "Context: source=(?<ctx_source>[^|]*)\|host=(?<ctx_host>[^|]*)\|(?<ctx_sourcetype>[^|]*)\|"
+| eval data_source=coalesce(data_source, ctx_source, "unknown"), data_host=coalesce(data_host, ctx_host, "unknown"), data_sourcetype=coalesce(data_sourcetype, ctx_sourcetype, "unknown")
+| eval issue=case(component="LineBreakingProcessor", "line breaking", component="DateParserVerbose", "timestamp extraction", component="AggregatorMiningProcessor", "line merging", 1=1, component)
+| stats count, max(_time) as last_epoch, latest(_raw) as example by issue, data_sourcetype, data_source, data_host
+| eval last_seen=strftime(last_epoch, "%Y-%m-%d %H:%M:%S"), example=substr(example, 1, 300)
+| sort 0 -count
+| head 100
+| table issue, data_sourcetype, data_source, data_host, count, last_seen, example"""
+
+ALERT_QUEUES = r"""search index=_internal source=*metrics.log* group=queue
+| where max_size_kb>0
+| eval fill_pct=current_size_kb/max_size_kb*100
+| stats avg(fill_pct) as avg_fill_pct, max(fill_pct) as max_fill_pct by host, name
+| eval avg_fill_pct=round(avg_fill_pct, 1), max_fill_pct=round(max_fill_pct, 1)
+| where avg_fill_pct>=90
+| rename name as queue
+| sort 0 -avg_fill_pct
+| table host, queue, avg_fill_pct, max_fill_pct"""
+
+ALERT_MEMORY = r"""search index=_introspection sourcetype=splunk_resource_usage component=Hostwide
+| eval mem_used_pct='data.mem_used'/'data.mem'*100
+| stats latest(mem_used_pct) as mem_used_pct, latest(data.mem_used) as mem_used_mb, latest(data.mem) as mem_mb, max(_time) as last_epoch by host
+| eval mem_used_pct=round(mem_used_pct, 1), last_seen=strftime(last_epoch, "%Y-%m-%d %H:%M:%S")
+| where mem_used_pct>90
+| sort 0 -mem_used_pct
+| table host, mem_used_pct, mem_used_mb, mem_mb, last_seen"""
+
+ALERT_DISK = r"""search index=_introspection sourcetype=splunk_disk_objects component=Partitions
+| eval used_pct=('data.capacity'-'data.available')/'data.capacity'*100
+| stats latest(used_pct) as used_pct, latest(data.capacity) as capacity_mb, latest(data.available) as available_mb by host, data.mount_point
+| rename data.mount_point as mount_point
+| eval used_pct=round(used_pct, 1)
+| where used_pct>=80
+| sort 0 -used_pct
+| table host, mount_point, used_pct, available_mb, capacity_mb"""
+
+ALERT_INDEXER_PROCESSOR = r"""| rest splunk_server=* /services/server/introspection/indexer
+| eval status=lower(coalesce(status, "unknown"))
+| where status!="normal"
+| table splunk_server, status, reason"""
+
+ALERT_SEARCH_PEER = r"""| rest splunk_server=local count=0 /services/search/distributed/peers
+| where status!="Up"
+| table title, peerName, status, version, server_roles"""
+
+ALERT_FORWARDERS = r"""search index=_internal source=*metrics.log* group=tcpin_connections
+| eval forwarder=coalesce(hostname, sourceHost, sourceIp)
+| stats max(_time) as last_epoch, latest(fwdType) as fwd_type, latest(version) as version, latest(sourceIp) as source_ip by forwarder
+| eval minutes_silent=round((now()-last_epoch)/60, 0), last_seen=strftime(last_epoch, "%Y-%m-%d %H:%M:%S")
+| where minutes_silent>15
+| sort 0 -minutes_silent
+| table forwarder, fwd_type, version, source_ip, last_seen, minutes_silent"""
+
+ALERT_LICENSE_QUOTA = r"""search `exec_health_license_usage`
+| stats sum(b) as bytes
+| eval used_gb=round(bytes/1024/1024/1024, 2), quota_gb=`exec_health_license_quota_gb`
+| where quota_gb>0
+| eval used_pct=round(used_gb/quota_gb*100, 1)
+| where used_pct>=90
+| table used_gb, quota_gb, used_pct"""
+
+ALERT_LICENSE_EXPIRY = r"""| rest splunk_server=local count=0 /services/licenser/licenses
+| eval expires_in_days=round((expiration_time-now())/86400, 1), expires=strftime(expiration_time, "%Y-%m-%d")
+| where status="EXPIRED" OR expires_in_days<=14
+| sort 0 expires_in_days
+| table label, type, status, expires, expires_in_days"""
+
+ALERT_SKIPPED = r"""search index=_internal sourcetype=scheduler status=* status!=continued
+| eval skipped=if(status="skipped", 1, 0)
+| eventstats sum(skipped) as all_skipped, count as all_runs
+| eval overall_skipped_pct=round(all_skipped/all_runs*100, 1)
+| where overall_skipped_pct>25 AND skipped=1
+| stats count as skips, max(overall_skipped_pct) as overall_skipped_pct by app, savedsearch_name, reason
+| sort 0 -skips
+| head 50
+| table app, savedsearch_name, reason, skips, overall_skipped_pct"""
+
+# id, title, area, scope, checks, threshold, docs, search, schedule, page window, severity
+BEST_PRACTICE_ALERTS = [
+    {
+        "id": "main_index", "title": "Data landing in the default index (main)", "area": "Index hygiene",
+        "scope": "Cloud and Enterprise",
+        "checks": "Events written to main in the last hour, by index, sourcetype, host, and source. Splunk sends an input to main when it names no index, so this usually means an input, HEC token, or forwarder app is missing its index setting.",
+        "threshold": "Splunk documents main as the default index for inputs that do not specify one, and says to set index in the input stanza. Firing on any event is this app's choice. Set exec_health_main_expected to the sourcetypes you do expect in main.",
+        "docs": [DOC_CUSTOM_INDEXES],
+        "search": ALERT_MAIN_INDEX, "cron": "17 * * * *", "earliest": "-60m@m", "latest": "@m",
+        "page_earliest": "-24h", "severity": "3",
+    },
+    {
+        "id": "catchall_index", "title": "Data in the last chance (catch-all) index", "area": "Index hygiene",
+        "scope": "Cloud and Enterprise",
+        "checks": "Events written to the catch-all index in the last hour. Splunk routes events whose index does not exist, or is computed at index time to a name that does not exist, to the lastChanceIndex when one is set.",
+        "threshold": "Firing on any event is this app's choice. The index name is yours: set exec_health_catchall_index. Splunk Cloud names it lastchanceindex according to a Splunk Community answer; the Splunk Cloud index page does not name it, so check your Indexes page.",
+        "docs": [DOC_INDEXES_CONF, DOC_CLOUD_INDEXES, DOC_COMMUNITY_LASTCHANCE],
+        "search": ALERT_CATCHALL_INDEX, "cron": "19 * * * *", "earliest": "-60m@m", "latest": "@m",
+        "page_earliest": "-24h", "severity": "4",
+    },
+    {
+        "id": "missing_index", "title": "Events sent to an index that does not exist", "area": "Index hygiene",
+        "scope": "Cloud and Enterprise",
+        "checks": "splunkd.log warnings that an event arrived for an unconfigured, disabled, or deleted index. Without a last chance index those events are dropped.",
+        "threshold": "Splunk documents that events sent to an index that does not exist are dropped, so create the index first. Matching the warning text unconfigured/disabled/deleted index is this app's choice; confirm the text on your version. Any event fires.",
+        "docs": [DOC_CUSTOM_INDEXES, DOC_INDEXES_CONF],
+        "search": ALERT_MISSING_INDEX, "cron": "21 * * * *", "earliest": "-60m@m", "latest": "@m",
+        "page_earliest": "-24h", "severity": "4",
+    },
+    {
+        "id": "data_quality", "title": "Event-processing issues (line breaking, timestamps, line merging)", "area": "Data onboarding",
+        "scope": "Cloud and Enterprise",
+        "checks": "WARN and ERROR lines in splunkd.log from the line breaker (LineBreakingProcessor), timestamp parser (DateParserVerbose), and line merger (AggregatorMiningProcessor), by sourcetype, source, and host.",
+        "threshold": "The Monitoring Console Data Quality dashboard reads splunkd.log for line breaking, timestamp extraction, and line merging issues by sourcetype. It sets no threshold. The component names and firing on any event are this app's choice.",
+        "docs": [DOC_DATA_QUALITY],
+        "search": ALERT_DATA_QUALITY, "cron": "23 * * * *", "earliest": "-60m@m", "latest": "@m",
+        "page_earliest": "-24h", "severity": "3",
+    },
+    {
+        "id": "skipped_searches", "title": "Skipped search percentage above 25%", "area": "Search",
+        "scope": "Cloud and Enterprise",
+        "checks": "Share of scheduled search runs that were skipped in the last 24 hours. When it is above 25%, lists the skipped searches by app and skip reason.",
+        "threshold": "25% is the Splunk Cloud Health dashboard threshold. The splunkd health report also measures skipped searches over the last 24 hours. Counting every scheduler status except continued as a run is this app's choice.",
+        "docs": [DOC_CLOUD_HEALTH, DOC_HEALTH_REPORT],
+        "search": ALERT_SKIPPED, "cron": "35 */3 * * *", "earliest": "-24h", "latest": "now",
+        "page_earliest": "-24h", "severity": "4",
+    },
+    {
+        "id": "missing_forwarders", "title": "Missing forwarders", "area": "Forwarders",
+        "scope": "Cloud and Enterprise",
+        "checks": "Forwarders that connected to an indexer in the last 24 hours (metrics.log tcpin_connections) but not in the last 15 minutes.",
+        "threshold": "The Monitoring Console counts a forwarder as active when it connected in the last 15 minutes, and its platform alert fires when one or more forwarders are missing. The 24-hour look-back that defines a known forwarder is this app's choice.",
+        "docs": [DOC_PLATFORM, DOC_FORWARDERS],
+        "search": ALERT_FORWARDERS, "cron": "*/15 * * * *", "earliest": "-24h", "latest": "now",
+        "page_earliest": "-24h", "severity": "4",
+    },
+    {
+        "id": "saturated_queues", "title": "Saturated event-processing queues", "area": "Indexing",
+        "scope": "Cloud and Enterprise",
+        "checks": "Indexing queues (metrics.log group=queue) whose fill percentage, averaged over the last 15 minutes, is 90% or more.",
+        "threshold": "90% averaged over 15 minutes is the Monitoring Console platform alert threshold.",
+        "docs": [DOC_PLATFORM],
+        "search": ALERT_QUEUES, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
+        "page_earliest": "-15m", "severity": "4",
+    },
+    {
+        "id": "memory", "title": "Critical system physical memory usage", "area": "Resources",
+        "scope": "Cloud and Enterprise (Cloud shows only the instances you can search)",
+        "checks": "Instances whose latest host-wide memory use (_introspection Hostwide) is above 90%.",
+        "threshold": "Above 90% is the Monitoring Console platform alert threshold. Splunk notes that Linux buffers and cache can trigger it. The 15-minute window is this app's choice.",
+        "docs": [DOC_PLATFORM],
+        "search": ALERT_MEMORY, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
+        "page_earliest": "-15m", "severity": "4",
+    },
+    {
+        "id": "disk", "title": "Near critical disk usage", "area": "Resources",
+        "scope": "Enterprise (on Cloud, Splunk manages indexer disks)",
+        "checks": "Partitions that Splunk reads or writes (_introspection Partitions) with 80% or more of capacity used.",
+        "threshold": "80% is the Monitoring Console platform alert threshold. The 1-hour window is this app's choice.",
+        "docs": [DOC_PLATFORM],
+        "search": ALERT_DISK, "cron": "27 * * * *", "earliest": "-60m@m", "latest": "now",
+        "page_earliest": "-60m", "severity": "4",
+    },
+    {
+        "id": "indexer_processor", "title": "Abnormal state of indexer processor", "area": "Indexing",
+        "scope": "Enterprise (Splunk Cloud may not allow REST calls to indexers)",
+        "checks": "Indexers whose indexer introspection endpoint reports a state other than normal, such as throttled or stopped.",
+        "threshold": "The Monitoring Console platform alert fires when one or more indexers report throttled or stopped. No number is involved.",
+        "docs": [DOC_PLATFORM],
+        "search": ALERT_INDEXER_PROCESSOR, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
+        "page_earliest": "-15m", "severity": "5",
+    },
+    {
+        "id": "search_peer", "title": "Search peer not responding", "area": "Search",
+        "scope": "Enterprise (Splunk Cloud manages search peers)",
+        "checks": "Search peers this search head lists with a status other than Up.",
+        "threshold": "The Monitoring Console platform alert fires when any search peer is unreachable. No number is involved.",
+        "docs": [DOC_PLATFORM],
+        "search": ALERT_SEARCH_PEER, "cron": "*/15 * * * *", "earliest": "-15m", "latest": "now",
+        "page_earliest": "-15m", "severity": "5",
+    },
+    {
+        "id": "license_quota", "title": "Total license usage near daily quota", "area": "Licensing",
+        "scope": "Enterprise (Splunk Cloud tracks usage against your entitlement)",
+        "checks": "Today's license usage (license_usage.log type=Usage) against the daily quota you set in exec_health_license_quota_gb.",
+        "threshold": "90% of the daily quota is the Monitoring Console platform alert threshold. The quota is yours to enter; with the default of 0 this alert never fires.",
+        "docs": [DOC_PLATFORM],
+        "search": ALERT_LICENSE_QUOTA, "cron": "45 * * * *", "earliest": "@d", "latest": "now",
+        "page_earliest": "@d", "severity": "4",
+    },
+    {
+        "id": "license_expiry", "title": "Expired and soon to expire licenses", "area": "Licensing",
+        "scope": "Enterprise, on the license manager (Splunk Cloud manages licenses)",
+        "checks": "Licenses on this instance that have expired or expire within 14 days.",
+        "threshold": "Two weeks is the Monitoring Console platform alert threshold.",
+        "docs": [DOC_PLATFORM],
+        "search": ALERT_LICENSE_EXPIRY, "cron": "5 6 * * *", "earliest": "-15m", "latest": "now",
+        "page_earliest": "-15m", "severity": "3",
+    },
+]
+
+
+def alert_name(alert: dict) -> str:
+    return ALERT_PREFIX + alert["title"]
+
+
+def _alert_description(alert: dict) -> str:
+    sources = "; ".join(f"{title} <{url}>" for title, url in alert["docs"])
+    return f"{alert['checks']} Threshold: {alert['threshold']} Source: {sources}"
+
+
+def best_practice_saved_searches() -> list:
+    out = []
+    for alert in BEST_PRACTICE_ALERTS:
+        out.append((
+            alert_name(alert),
+            alert["search"],
+            _alert_description(alert),
+            [
+                ("cron_schedule", alert["cron"]),
+                ("dispatch.earliest_time", alert["earliest"]),
+                ("dispatch.latest_time", alert["latest"]),
+                ("alert.digest_mode", "1"),
+                ("alert.severity", alert["severity"]),
+                ("alert.suppress.period", "1h"),
+            ],
+        ))
+    return out
+
+
+# Alerts page: enabled state from REST, last run from the scheduler log, and
+# fired alerts from _audit, all for this app's best-practice alerts only.
+Q_ALERTS_STATUS = r"""| rest splunk_server=local count=0 /servicesNS/-/splunk_exec_health/saved/searches
+| search eai:acl.app="splunk_exec_health" title="Exec Health Alert - *"
+| eval enabled=if(tostring(disabled)="0" AND tostring(is_scheduled)="1", "ENABLED", "DISABLED")
+| table title, enabled, cron_schedule, next_scheduled_time
+| append [ search index=_internal sourcetype=scheduler app=splunk_exec_health savedsearch_name="Exec Health Alert - *"
+    | stats max(_time) as last_run_epoch, latest(status) as last_status, latest(result_count) as last_result_count by savedsearch_name
+    | rename savedsearch_name as title ]
+| append [ search index=_audit action=alert_fired ss_app=splunk_exec_health ss_name="Exec Health Alert - *"
+    | stats max(_time) as last_fired_epoch, count as fired_7d by ss_name
+    | rename ss_name as title ]
+| stats first(enabled) as enabled, first(cron_schedule) as cron_schedule, first(next_scheduled_time) as next_scheduled_time, max(last_run_epoch) as last_run_epoch, first(last_status) as last_status, first(last_result_count) as last_result_count, max(last_fired_epoch) as last_fired_epoch, sum(fired_7d) as fired_7d by title
+| where isnotnull(enabled)
+| eval last_run=if(isnull(last_run_epoch), "never", strftime(last_run_epoch, "%Y-%m-%d %H:%M:%S")), last_fired=if(isnull(last_fired_epoch), "never", strftime(last_fired_epoch, "%Y-%m-%d %H:%M:%S")), fired_7d=coalesce(fired_7d, 0)
+| table title, enabled, cron_schedule, next_scheduled_time, last_run, last_status, last_result_count, last_fired, fired_7d"""
+
+# Click-only. The reply is text returned to the page; nothing is stored and
+# nothing in Splunk is changed.
+Q_ALERT_AI = ai_text_ask(r'''"Role: Splunk IQ alert assistant. A Splunk best-practice monitoring alert fired. Explain the most likely cause and suggest a fix that a Splunk admin applies by hand. Use only the facts. If a value is not in the facts, write not measured. Do not invent host names, indexes, or sourcetypes. When the alert is about data in the wrong index, such as main, a catch-all or last chance index such as lastchanceindex, or an index that does not exist, name each sourcetype and source and give the exact change: the index setting in the inputs.conf stanza on the forwarder, the default index of the HEC token, or a props.conf TRANSFORMS- class with a transforms.conf stanza that sets DEST_KEY = _MetaData:Index and FORMAT = the target index on the first heavy forwarder or indexer that parses the data. Say to create the target index first and to give the roles that search it access. On Splunk Cloud, say which changes are made in Splunk Web (Indexes page, HEC token settings) and which need a private app or the forwarder. For other alerts, give the Splunk setting or capacity change that addresses the cause. Nothing has been changed: do not claim that any change was made. Reply in under 450 words. Reply in sections. Start each section with a bold heading in the form **Heading:** and use: Likely cause, Suggested fix, How to confirm, Confidence. Facts: "+facts+". Do not request secrets, passwords, or HEC token values."''')
+
+ALERTS_JS = ROOT / "appserver" / "static" / "alerts_catalog.js"
+
+
+def emit_alerts_js() -> None:
+    """The Alerts page's list of alerts, with doc links, generated from BEST_PRACTICE_ALERTS."""
+    rows = [{
+        "id": a["id"], "query": "alert_" + a["id"], "name": alert_name(a), "title": a["title"],
+        "area": a["area"], "scope": a["scope"], "checks": a["checks"], "threshold": a["threshold"],
+        "docs": [{"title": t, "url": u} for t, u in a["docs"]], "schedule": a["cron"],
+        "window": a["page_earliest"],
+    } for a in BEST_PRACTICE_ALERTS]
+    body = json.dumps(rows, indent=1, ensure_ascii=False)
+    ALERTS_JS.write_text(
+        "/* GENERATED by tools/build_dashboards.py from BEST_PRACTICE_ALERTS. Do not edit. */\n"
+        "window.SplunkIQAlerts = " + body + ";\n", encoding="utf-8")
+    print(f"wrote {ALERTS_JS.relative_to(ROOT)}")
+
+
+
 def render_savedsearches() -> str:
     out = [SS_HEADER.rstrip("\n")]
-    searches = ([(s, SS_COMMON) for s in SAVED_SEARCHES] + [(s, CACHE_COMMON) for s in CACHE_SAVED_SEARCHES]
+    searches = ([(s, SS_COMMON) for s in SAVED_SEARCHES] + [(s, SS_COMMON) for s in best_practice_saved_searches()]
+                + [(s, CACHE_COMMON) for s in CACHE_SAVED_SEARCHES]
                 + [(s, CACHE_COMMON) for s in SETUP_SAVED_SEARCHES])
     for (name, search, description, specific), common in searches:
         lines = [ln.rstrip() for ln in search.strip().splitlines() if ln.strip()]
@@ -2516,7 +2841,12 @@ def emit_catalog() -> None:
                          cache=cache_spec("ko_load", cache_reader("ko_load", _table_fields(Q_KO_LOAD)), 16200)),
         "ko_cleanup": entry(Q_KO_CLEANUP, "0", "now", ["tok_ai_brief"], count=5, timeout=150, write=True),
         "ko_classify": entry(Q_KO_CLASSIFY, "0", "now", ["tok_ai_brief"], count=5, timeout=150, write=True),
+        "alerts_status": entry(Q_ALERTS_STATUS, "-7d", "now", count=100, timeout=120),
+        "alert_ai": entry(Q_ALERT_AI, "0", "now", ["tok_ai_brief"], count=5, timeout=150, write=True),
     }
+    # One read-only search per best-practice alert: the same SPL the saved search runs.
+    for alert in BEST_PRACTICE_ALERTS:
+        catalog["alert_" + alert["id"]] = entry(alert["search"], alert["page_earliest"], "now", count=200, timeout=120)
     import re as _re
     for name, item in catalog.items():
         used = set(_re.findall(r"\$([a-z_]+)\$", item["spl"]))
@@ -2567,6 +2897,7 @@ def emit_searches() -> None:
     print(f"wrote {SAVEDSEARCHES.relative_to(ROOT)}")
     emit_cache_conf()
     emit_catalog()
+    emit_alerts_js()
 
 
 def main() -> None:
@@ -2582,6 +2913,7 @@ def main() -> None:
         ("knowledge_objects.xml", "Knowledge objects", "knowledge.html"),
         ("data_quality_agent.xml", "Derek+ Data Quality Agent", "agent.html"),
         ("health_reports.xml", "Reports", "reports.html"),
+        ("health_alerts.xml", "Alerts", "alerts.html"),
         ("ai_provider_setup.xml", "AI provider setup", "setup.html"),
         ("readme.xml", "README", "readme.html"),
         ("about.xml", "About", "about.html"),
@@ -2599,6 +2931,7 @@ def main() -> None:
         print(f"wrote {path.relative_to(ROOT)}")
     emit_cache_conf()
     emit_catalog()
+    emit_alerts_js()
 
 
 if __name__ == "__main__":

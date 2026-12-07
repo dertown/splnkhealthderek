@@ -418,6 +418,11 @@ def check_savedsearches() -> dict:
             warn("savedsearches.conf", f"[{stanza}] ships enabled; README says alerts ship disabled")
         if keys.get("action.email") not in (None, "0"):
             warn("savedsearches.conf", f"[{stanza}] ships with an email action")
+        # Best-practice alerts (Alerts page) must ship off. Self-heal only acts on
+        # searches shipped with enableSched = 1, so it never turns them on.
+        if stanza.startswith("Exec Health Alert - ") and (
+                keys.get("enableSched") != "0" or keys.get("action.email") != "0"):
+            err("savedsearches.conf", f"[{stanza}] best-practice alerts must ship with enableSched = 0 and action.email = 0")
         if "search" not in keys:
             err("savedsearches.conf", f"[{stanza}] has no search")
     return conf
@@ -838,7 +843,7 @@ def check_html_backend() -> None:
         # text is kept in _audit and the job inspector, so it must never carry the key.
         if "tok_cfg_key" in spec["spl"] or "tok_cfg_key" in declared:
             err("health_queries.json", f"{name} places the AI provider key (tok_cfg_key) into search text")
-    if writes != {"decide", "ask", "ticket", "save_config", "conn_test", "ko_cleanup", "ko_classify"}:
+    if writes != {"decide", "ask", "ticket", "save_config", "conn_test", "ko_cleanup", "ko_classify", "alert_ai"}:
         err("health_queries.json", f"write searches are {sorted(writes)}")
     for banned in ("verify=False", "CERT_NONE", "http://"):
         if banned in handler:
